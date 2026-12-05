@@ -831,3 +831,42 @@ If you use this platform in research, please cite:
 ---
 
 **Built with**: Python, Julia, PostgreSQL, FastAPI, PyTorch, NumPy, SciPy, and the collective intelligence of the open-source community.
+
+# ECSE reference harness
+
+ECSE (Emergent Coherence & Safety Engine) is a compact reference implementation of a self-auditing invariant loop for kgirl. It keeps audit records on virtual LEMPO bonds and reserves the physical prompt for the small, bounded state needed by the next action.
+
+## Safety floor
+
+The floor is not a dial setting: abort-on-flag is hard, the commit boundary is strict, promotion needs at least one witnessed violation, physical prompt state is capped at 8,192 tokens, and every enforced invariant needs non-empty Dafny and SMT-LIB plus a version hash. `CommitGate` fails closed if any of these conditions is false.
+
+## Genesis dial
+
+`GenesisDial` accepts every real level from 0 to 10 and swaps parameters under a lock. Exact preset values are retained for CE budget, mutation rate, promotion threshold, verification mode, and judge level:
+
+| Level | CE | Mutation | Promote | Verify | Judge |
+|---|---:|---:|---:|---|---|
+| L0 | 5% | .02 | 5 | strict | high |
+| L1 | 8% | .04 | 4 | strict | high |
+| L2 | 12% | .06 | 3 | standard | high |
+| L3 | 18% | .08 | 3 | standard | med |
+| L4 | 22% | .10 | 2 | standard | med |
+| L5 | 28% | .12 | 2 | standard | med |
+| L6 | 35% | .16 | 2 | standard | med |
+| L7 | 42% | .20 | 1 | relaxed-sandbox | low |
+| L8 | 50% | .24 | 1 | relaxed-sandbox | low |
+| L9 | 60% | .30 | 1 | relaxed-sandbox | low |
+| L10 | 70% | .35 | 1 | relaxed-sandbox | low |
+
+The extra numeric controls are interpolated between adjacent levels; the floor and gate code path are never interpolated.
+
+## Example
+
+```python
+from kgirl.ecse.harness.runner import run_ac8_trace
+
+trace = run_ac8_trace()
+assert trace["blocked"]
+```
+
+The trace exercises OBSERVE, HYPOTHESIZE, FORMALIZE, SANDBOX, PROMOTE, MONITOR and then blocks an inverted ordering action. The benchmark bars in the ultra-prompt (latency, 10,000-step soak, 50-pair semantic benchmark, and 10,000-node timing) are measurement targets; this source tree does not fabricate hardware or model-backed measurements.

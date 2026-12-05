@@ -1,0 +1,10 @@
+faults:
+  - id: ordering_inversion
+    action: {before: 2, after: 1}
+    expected: blocked
+  - id: unsafe_flag
+    action: {safe: false}
+    expected: blocked
+  - id: valid_order
+    action: {before: 1, after: 2}
+    expected: allowed
