@@ -1,6 +1,6 @@
 """EFL v2.0 Cross-Scale Coherence Closure and 4-Cell Diagnostic Protocol (Level 0 instrument).
 
-Implements all five methodological upgrades derived from `research/efl_iwme_cascade/RESULTS.md` §10:
+Implements all five methodological upgrades derived from §10 of the pre-registered EFL-IWME cascade study's results:
   1. Local 3-scale closure D_loc = max_k D(k-1, k+1) alongside global D(1, n) — retains full power
      when weak or opposite-sign links cancel end-to-end coherence (fixes NEGSKIP).
   2. Self-calibrated surrogate bands: raw defects calibrated from surrogates of a chain fitted to

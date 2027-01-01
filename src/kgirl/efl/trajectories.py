@@ -91,10 +91,10 @@ TRAJECTORIES: Tuple[TrajectoryRecord, ...] = (
         motifs=("pomdp", "pitchfork", "irt", "persistence", "audit"),
     ),
     TrajectoryRecord(
-        id="efl_iwme_cascade",
+        id="efl_iwme_study",
         name="Pre-Registered EFL-IWME Cascade Study",
         cluster="theory_and_audits",
-        package_or_doc="research/efl_iwme_cascade/",
+        package_or_doc="research/ (pre-registered EFL-IWME cascade study)",
         evidence_level="L0 (30 checks, 119 tests) / L2 (real multiscale data open)",
         summary="Isolated pre-registered validation of attention-memory cascades (depth 16, 65,536 strings) and 8-scale layered EFL closure across ChaosRNG and PCG64 replications.",
         verified_results=(
