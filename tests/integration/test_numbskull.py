@@ -24,7 +24,7 @@ class PathTests(unittest.TestCase):
                 del os.environ["ZZ_KGIRL_TEST_REPO_PATH"]
         missing = find_repo("no-such-repo-anywhere")
         self.assertFalse(missing.exists())
-        self.assertIn(Path("/home/kill/no-such-repo-anywhere"), candidates("no-such-repo-anywhere"))
+        self.assertIn(Path.home() / "no-such-repo-anywhere", candidates("no-such-repo-anywhere"))
 
 
 @unittest.skipUnless(HAVE_NUMBSKULL, "numbskull not found (NUMBSKULL_PATH, <kgirl>/numbskull, ../numbskull)")

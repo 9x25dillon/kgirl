@@ -112,6 +112,28 @@ class DataTests(unittest.TestCase):
             self.assertEqual(x1.shape, (4, 32))
             self.assertIn("# file: repo/pkg/m", tok.decode(td.split["train"][:20].tolist()))
 
+    def test_machine_corpus_filters_sensitive_paths_and_reports_languages(self):
+        from kgirl.tauls.data import build, iter_documents
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "machine"
+            (root / "src").mkdir(parents=True)
+            (root / "private").mkdir()
+            (root / "browser" / "Default").mkdir(parents=True)
+            (root / "src" / "main.rs").write_text("fn main() { println!(\"ok\"); }\\n")
+            (root / "src" / "page.html").write_text("<html><script>const x = 1;</script></html>\\n")
+            (root / "src" / "app.js").write_text("export const x = 1;\\n")
+            (root / "private" / "notes.rs").write_text("do not train\\n")
+            (root / "browser" / "Default" / "History").write_text("browser history\\n")
+            (root / ".env").write_text("TOKEN=should-not-read\\n")
+            docs = list(iter_documents([root]))
+            self.assertEqual([d.path for d in docs], ["src/app.js", "src/main.rs", "src/page.html"])
+            self.assertEqual([d.language for d in docs], ["javascript", "rust", "html"])
+            tok = train((d.framed() for d in docs), 400)
+            meta = build([root], tok, Path(d) / "data", val_permille=0, log=lambda *a: None)
+            self.assertEqual(set(meta["languages"]), {"html", "javascript", "rust"})
+            self.assertEqual(sum(v["docs"] for v in meta["languages"].values()), 3)
+            manifest = [json.loads(line) for line in (Path(d) / "data" / "manifest.jsonl").read_text().splitlines()]
+            self.assertEqual([m["language"] for m in manifest], ["javascript", "rust", "html"])
 
 if __name__ == "__main__":
     unittest.main()

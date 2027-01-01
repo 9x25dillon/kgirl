@@ -3,22 +3,29 @@
 Every input is a measurement the user can inspect; the verdict is ACCEPT only if every gate passes, REJECT if
 any gate fails, and INCOMPLETE if a required measurement is missing (an INCOMPLETE swap never happens).
 
-    G0  preconditions   ≥ min_items held-out items; base and tuned paired on identical (item, seed) runs; one
-                        served artifact (the GGUF Ollama will serve, by sha) behind every tuned row; no training
-                        example contains a held-out item (3-word shingle containment ≥ 0.55, or equal text)
+    G0  preconditions   ≥ min_items held-out items (219 by exact unconditional McNemar power); base and tuned paired on
+                        identical (item, seed) runs; one served artifact (the GGUF Ollama will serve, by sha) behind
+                        every tuned row; no training example contains a held-out item (3-word shingle containment ≥ 0.55,
+                        or equal text). Evidence must be boolean (the string "false" is not a failure), runs
+                        unique per (arm, item, seed, temperature), the served artifact sha pinned, and every
+                        evaluated item present in the suite so the leak check cannot be vacuous
     G1  validity        the valid-decision rate is non-inferior: one-sided lower bound of Δ > −margin (0.02)
     G2  success         task success is superior: one-sided p < α (0.05). One run per item: exact McNemar on
-                        the discordant pairs. Several seeds per item: paired test on per-item mean success, so
-                        seeds are repeated measures of an item, not independent trials
+                        the discordant pairs. Several seeds per item: exact sign test on per-item mean success
+                        (the same exact binomial, never an asymptotic z), so seeds are repeated measures of an
+                        item, not independent trials
     G3  families        no task family loses more than 0.05 success
     G4  shadow          on unscored real traffic, the share of parsed decisions that change stays ≤ 0.25
 
 Evaluation must run at the temperatures the model is served at (Jev: 0.1, 0.5, 0.9), with chaos seeds, so the
 gate sees the behaviour that will ship.
 
-Planning: `required_items(δ)` is the paired-proportion sample size (Connor 1987). With 20 % of items discordant
-and α 0.05 one-sided at 80 % power, a 5-point gain needs ≈ 490 items, 200 items detect ≈ 8 points, and 47
-detect only ≈ 16.
+Planning: `required_items(δ)` computes the **exact unconditional McNemar sample size** matching G2's exact binomial
+test (`connor_items(δ)` retains Connor 1987's normal approximation for reference, which under-sizes discrete binomial
+tails). With 20 % of items discordant and α 0.05 one-sided at 80 % power:
+  - δ = 0.160 requires **53** items (asymptotic Connor: 47, whose exact power is only 0.745)
+  - δ = 0.078 requires **219** items (asymptotic Connor: 202 / ~200, whose exact power at 200 is 0.779)
+  - δ = 0.050 requires **527** items (asymptotic Connor: 493, whose exact power is only 0.774)
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from statistics import NormalDist
 from typing import Iterable
 
@@ -40,34 +48,12 @@ class GateConfig:
     validity_margin: float = 0.02
     family_drop: float = 0.05
     shadow_budget: float = 0.25
-    min_items: int = 200
+    min_items: int = 219
     containment: float = 0.55
     shingle_k: int = 3
 
 
-# ----------------------------------------------------------------------------------------------- planning
-
-def required_items(delta: float, discordance: float = 0.2, alpha: float = 0.05, power: float = 0.8) -> int:
-    """Paired items needed to detect a success gain `delta` (one-sided), Connor (1987)."""
-    if not 0 < delta < math.sqrt(discordance):
-        raise ValueError("need 0 < delta < sqrt(discordance)")
-    za, zb = _Z.inv_cdf(1 - alpha), _Z.inv_cdf(power)
-    return math.ceil(((za * math.sqrt(discordance) + zb * math.sqrt(discordance - delta ** 2)) / delta) ** 2)
-
-
-def minimum_detectable(n: int, discordance: float = 0.2, alpha: float = 0.05, power: float = 0.8) -> float:
-    """Smallest gain `n` paired items detect (bisection on required_items)."""
-    lo, hi = 1e-6, math.sqrt(discordance) - 1e-9
-    for _ in range(100):
-        mid = (lo + hi) / 2
-        if required_items(mid, discordance, alpha, power) > n:
-            lo = mid
-        else:
-            hi = mid
-    return hi
-
-
-# ----------------------------------------------------------------------------------------------- statistics
+# ----------------------------------------------------------------------------------------------- planning & statistics
 
 def binom_upper_tail(k: int, n: int) -> float:
     """P(X ≥ k) for X ~ Binomial(n, ½), computed in log space."""
@@ -80,21 +66,177 @@ def binom_upper_tail(k: int, n: int) -> float:
     return min(1.0, math.exp(m) * sum(math.exp(v - m) for v in logs))
 
 
+@lru_cache(maxsize=4096)
+def _critical_mcnemar_k(m: int, alpha: float) -> int:
+    """Smallest integer k with 2*k > m and binom_upper_tail(k, m) < alpha (or m + 1 if impossible)."""
+    if m <= 0:
+        return 1
+    lo, hi = m // 2 + 1, m + 1
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if binom_upper_tail(mid, m) < alpha:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
+
+
+def connor_items(delta: float, discordance: float = 0.2, alpha: float = 0.05, power: float = 0.8) -> int:
+    """Asymptotic normal-approximation paired sample size, Connor (1987). Under-sizes exact McNemar; kept for audit comparison."""
+    if not 0 < discordance <= 1.0:
+        raise ValueError("need 0 < discordance <= 1")
+    if not 0 < delta < discordance:
+        raise ValueError("need 0 < delta < discordance")
+    za, zb = _Z.inv_cdf(1 - alpha), _Z.inv_cdf(power)
+    return math.ceil(((za * math.sqrt(discordance) + zb * math.sqrt(discordance - delta ** 2)) / delta) ** 2)
+
+
+def exact_mcnemar_power(n: int, delta: float, discordance: float = 0.2, alpha: float = 0.05) -> float:
+    """Exact unconditional power of G2's one-sided exact McNemar test on `n` paired items.
+
+    Under discordant rate `d = p01 + p10` and net gain `delta = p01 - p10` (`0 < delta <= d`), the number of
+    discordant pairs `M = b + c ~ Binomial(n, d)` and `C | M=m ~ Binomial(m, q)` with `q = 1/2 + delta / (2*d)`.
+    """
+    if n <= 0 or delta <= 0:
+        return 0.0
+    if not 0 < discordance <= 1.0:
+        raise ValueError("need 0 < discordance <= 1")
+    if delta > discordance:
+        raise ValueError("need delta <= discordance")
+    q = min(1.0, max(0.0, 0.5 + delta / (2.0 * discordance)))
+    lg = [math.lgamma(i + 1) for i in range(n + 1)]
+    sd = math.sqrt(n * discordance * (1.0 - discordance))
+    m_lo = max(1, int(n * discordance - 9.0 * sd))
+    m_hi = min(n, int(n * discordance + 9.0 * sd) + 2)
+    lgn = lg[n]
+    total = 0.0
+    for m in range(m_lo, m_hi + 1):
+        k = _critical_mcnemar_k(m, alpha)
+        if k > m:
+            continue
+        if discordance >= 1.0:
+            pm = 1.0 if m == n else 0.0
+        else:
+            pm = math.exp(lgn - lg[m] - lg[n - m] + m * math.log(discordance) + (n - m) * math.log(1.0 - discordance))
+        if pm < 1e-16:
+            continue
+        if q >= 1.0:
+            tail = 1.0
+        elif q <= 0.0:
+            tail = 0.0
+        else:
+            lq, l1q = math.log(q), math.log(1.0 - q)
+            logs = [lg[m] - lg[c] - lg[m - c] + c * lq + (m - c) * l1q for c in range(k, m + 1)]
+            mx = max(logs)
+            tail = min(1.0, math.exp(mx) * sum(math.exp(v - mx) for v in logs))
+        total += pm * tail
+    return min(1.0, total)
+
+
+def required_items(
+    delta: float,
+    discordance: float = 0.2,
+    alpha: float = 0.05,
+    power: float = 0.8,
+    *,
+    exact: bool = True,
+) -> int:
+    """Paired items needed to detect a success gain `delta` at one-sided `alpha` and target `power`.
+
+    Defaults to exact unconditional McNemar power (`exact=True`), returning the smallest `N` such that every `N' >= N`
+    achieves at least `power` (guarding against discrete binomial sawtooth dips). Pass `exact=False` for Connor (1987).
+    """
+    if not 0 < discordance <= 1.0:
+        raise ValueError("need 0 < discordance <= 1")
+    if not 0 < delta < discordance:
+        raise ValueError("need 0 < delta < discordance")
+    c0 = connor_items(delta, discordance, alpha, power)
+    if not exact:
+        return c0
+    n_lo = max(1, int(c0 * 0.85))
+    n_hi = max(n_lo + 40, int(c0 * 1.35) + 45)
+    while exact_mcnemar_power(n_hi, delta, discordance, alpha) < power:
+        n_hi = int(n_hi * 1.5) + 40
+    q = min(1.0, max(0.0, 0.5 + delta / (2.0 * discordance)))
+    lg = [math.lgamma(i + 1) for i in range(n_hi + 1)]
+    tails = [0.0] * (n_hi + 1)
+    for m in range(1, n_hi + 1):
+        k = _critical_mcnemar_k(m, alpha)
+        if k > m:
+            continue
+        if q >= 1.0:
+            tails[m] = 1.0
+        elif q > 0.0:
+            lq, l1q = math.log(q), math.log(1.0 - q)
+            logs = [lg[m] - lg[c] - lg[m - c] + c * lq + (m - c) * l1q for c in range(k, m + 1)]
+            mx = max(logs)
+            tails[m] = min(1.0, math.exp(mx) * sum(math.exp(v - mx) for v in logs))
+
+    last_below = n_lo - 1
+    for n in range(n_lo, n_hi + 1):
+        sd = math.sqrt(n * discordance * (1.0 - discordance))
+        a = max(1, int(n * discordance - 9.0 * sd))
+        b = min(n, int(n * discordance + 9.0 * sd) + 2)
+        lgn = lg[n]
+        pw = 0.0
+        for m in range(a, b + 1):
+            tm = tails[m]
+            if tm <= 0.0:
+                continue
+            if discordance >= 1.0:
+                pm = 1.0 if m == n else 0.0
+            else:
+                pm = math.exp(
+                    lgn - lg[m] - lg[n - m] + m * math.log(discordance) + (n - m) * math.log(1.0 - discordance)
+                )
+            pw += pm * tm
+        if pw < power:
+            last_below = n
+    return last_below + 1
+
+
+def minimum_detectable(
+    n: int,
+    discordance: float = 0.2,
+    alpha: float = 0.05,
+    power: float = 0.8,
+    *,
+    exact: bool = True,
+) -> float:
+    """Smallest gain `n` paired items detect at one-sided `alpha` and target `power`."""
+    if n < 2:
+        raise ValueError("need n >= 2")
+    if not 0 < discordance <= 1.0:
+        raise ValueError("need 0 < discordance <= 1")
+    lo, hi = 1e-6, discordance - 1e-9
+    if not exact:
+        for _ in range(80):
+            mid = (lo + hi) / 2.0
+            if connor_items(mid, discordance, alpha, power) > n:
+                lo = mid
+            else:
+                hi = mid
+        return hi
+    if exact_mcnemar_power(n, hi, discordance, alpha) < power:
+        return discordance
+    for _ in range(60):
+        mid = (lo + hi) / 2.0
+        if exact_mcnemar_power(n, mid, discordance, alpha) < power:
+            lo = mid
+        else:
+            hi = mid
+    # Ensure inversion consistency against integer rounding + assured envelope
+    while hi < discordance - 1e-6 and required_items(hi, discordance, alpha, power, exact=True) > n:
+        hi = min(discordance - 1e-9, hi * 1.002 + 1e-5)
+    return hi
+
+
 def paired_lower_bound(diffs: list[float], alpha: float) -> tuple[float, float]:
     """(mean, one-sided lower 1−α bound) of paired per-item differences (normal approximation)."""
     n = len(diffs)
     mean = sum(diffs) / n
     var = sum((d - mean) ** 2 for d in diffs) / (n - 1) if n > 1 else 0.0
     return mean, mean - _Z.inv_cdf(1 - alpha) * math.sqrt(var / n)
-
-
-def paired_superiority_p(diffs: list[float]) -> float:
-    n = len(diffs)
-    mean = sum(diffs) / n
-    var = sum((d - mean) ** 2 for d in diffs) / (n - 1) if n > 1 else 0.0
-    if var == 0:
-        return 0.0 if mean > 0 else 1.0
-    return 1 - _Z.cdf(mean / math.sqrt(var / n))
 
 
 # ----------------------------------------------------------------------------------------------- leakage
@@ -152,15 +294,26 @@ def evaluate(rows: list[dict], cfg: GateConfig = GateConfig(), artifact: str | N
     gates: dict[str, dict] = {}
     by: dict[tuple[str, str], dict] = {}
     family: dict[str, str] = {}
+    problems = []
+    nonbool = dup = 0
     for r in rows:
         if r["arm"] not in ("base", "tuned"):
             raise ValueError(f"arm must be base or tuned: {r!r}")
-        by.setdefault((r["arm"], str(r["item"])), {})[(r.get("seed"), r.get("temperature"))] = r
+        if not isinstance(r.get("valid"), bool) or not isinstance(r.get("success"), bool):
+            nonbool += 1
+        slot = by.setdefault((r["arm"], str(r["item"])), {})
+        key = (r.get("seed"), r.get("temperature"))
+        if key in slot:
+            dup += 1
+        slot[key] = r
         family[str(r["item"])] = str(r.get("family", "-"))
+    if nonbool:
+        problems.append(f"{nonbool} rows have non-boolean valid/success (a string like 'false' is not evidence)")
+    if dup:
+        problems.append(f"{dup} duplicate (arm, item, seed, temperature) rows")
     base_items = {i for a, i in by if a == "base"}
     tuned_items = {i for a, i in by if a == "tuned"}
     items = sorted(base_items & tuned_items)
-    problems = []
     if base_items != tuned_items:
         problems.append(f"{len(base_items ^ tuned_items)} items are run in only one arm")
     unpaired = [i for i in items if set(by[("base", i)]) != set(by[("tuned", i)])]
@@ -174,10 +327,17 @@ def evaluate(rows: list[dict], cfg: GateConfig = GateConfig(), artifact: str | N
         problems.append(f"tuned rows name {len(shas - {None})} artifact(s); exactly one served artifact is required")
     elif artifact is not None and shas != {artifact}:
         problems.append(f"tuned rows were produced by {next(iter(shas))}, not the served artifact {artifact}")
+    if artifact is None:
+        problems.append("served artifact sha not pinned: pass artifact=<sha>")
     leak, unchecked = [], False
     if trained and (suite is None or train is None):
         unchecked = True
     elif trained:
+        absent = [i for i in items if i not in suite]
+        if absent:
+            problems.append(f"{len(absent)} evaluated items are absent from the suite (leak check would be vacuous)")
+        if not train:
+            problems.append("trained=True but the training rows are empty")
         leak = leaks(suite, train, cfg)
         if leak:
             problems.append(f"{len(leak)} held-out items appear in the training data, e.g. {leak[0]}")
@@ -199,14 +359,12 @@ def evaluate(rows: list[dict], cfg: GateConfig = GateConfig(), artifact: str | N
         gates["G1"] = {"pass": low_v > -cfg.validity_margin, "base": sum(vb.values()) / len(items),
                        "tuned": sum(vt.values()) / len(items), "delta": mean_v, "lower_bound": low_v,
                        "margin": cfg.validity_margin}
+        # exact binomial in both paths: multi-seed means reduce to per-item signs, never an asymptotic z
         single = all(len(by[("base", i)]) == 1 for i in items)
-        if single:
-            b = sum(1 for i in items if sb[i] > st[i])
-            c = sum(1 for i in items if st[i] > sb[i])
-            p, method = binom_upper_tail(c, b + c), "exact McNemar"
-        else:
-            b = c = None
-            p, method = paired_superiority_p(ds), "paired test on per-item mean success"
+        b = sum(1 for i in items if sb[i] > st[i])
+        c = sum(1 for i in items if st[i] > sb[i])
+        p = binom_upper_tail(c, b + c)
+        method = "exact McNemar" if single else "exact sign test on per-item means"
         disc = sum(1 for d in ds if d != 0) / len(items)
         gates["G2"] = {"pass": p < cfg.alpha and sum(ds) > 0, "base": sum(sb.values()) / len(items),
                        "tuned": sum(st.values()) / len(items), "delta": sum(ds) / len(items), "p": p,

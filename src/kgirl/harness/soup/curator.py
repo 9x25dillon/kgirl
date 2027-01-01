@@ -28,11 +28,20 @@ solve *your* tasks better is Level 2 — measure it with `soup stats` over time.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Callable
 
 from ..util import now
-from .pool import Fragment, Soup
+from .pool import KINDS, Fragment, Soup
+
+# Active-slot caps, one per kind, in ONE table. A single shared cap of 256 let a flood of one kind (episodes, say)
+# push out the others; now each kind only competes with itself.
+DEFAULT_KIND_CAPS: dict[str, int] = {
+    "fact": 256, "abstraction": 128, "trajectory": 96, "preference": 64, "antipattern": 64,
+    "note": 128, "skill": 64, "episode": 128, "exemplar": 96,
+}
+assert set(DEFAULT_KIND_CAPS) == set(KINDS)
 
 
 @dataclass(frozen=True)
@@ -41,11 +50,13 @@ class CurationPolicy:
     promote_lcb: float = 0.45       # z=-1 lower bound on utility needed to go live
     retire_ucb: float = 0.30        # z=+1 upper bound below which an active fragment is retired
     min_evidence_retire: float = 4.0
-    capacity: int = 256
+    kind_caps: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_KIND_CAPS))  # active slots per kind
+    capacity: int | None = None     # optional extra cap over ALL kinds together (off by default)
     gamma: float = 0.97
     dedupe_jaccard: float = 0.55
     staged_ttl_days: float = 45.0
-    manual_sources: tuple[str, ...] = ("mcp",)  # written by a model: only a person promotes these
+    manual_sources: tuple[str, ...] = ("mcp", "forge", "consolidation", "evolve_link")  # model, forge, merge, evolve: a person promotes
+    pinned_tags: tuple[str, ...] = ("profile",)         # never evicted for capacity (the user's own profile notes)
 
 
 @dataclass
@@ -104,21 +115,61 @@ class Curator:
                 self.soup.set_status(f.id, "retired", f"ucb={f.bound(1):.2f} < {p.retire_ucb}")
                 rep.retired.append(f.id)
         active = [f for f in active if f.id not in rep.retired]
-        if len(active) > p.capacity:
-            half = self.soup.half_life or 1.0
-            def keep_score(f: Fragment) -> float:
-                age = t - (f.last_used or f.created or t)
-                return f.bound(-1.0) * (0.5 ** (age / half)) + (1.0 if f.kind == "preference" else 0.0)
-            for f in sorted(active, key=keep_score)[: len(active) - p.capacity]:
-                self.soup.set_status(f.id, "retired", "capacity")
-                rep.retired.append(f.id)
+        for f in self.capacity_victims(active, t):
+            self.soup.set_status(f.id, "retired", "capacity")
+            rep.retired.append(f.id)
         return rep
 
+    def capacity_victims(self, active: list[Fragment], t: float | None = None) -> list[Fragment]:
+        """The active fragments that capacity would retire: per kind (and over all kinds when `capacity` is set),
+        the weakest by lower bound x recency. Pure: nothing is written, so a dry run can ask it too."""
+        p = self.policy
+        t = now() if t is None else t
+        half = self.soup.half_life or 1.0
+
+        def pinned(f: Fragment) -> bool:
+            return any(tag.strip() in p.pinned_tags for tag in f.tags.split(","))
+
+        def keep_score(f: Fragment) -> float:
+            # recency is the last time the fragment took part in a scored outcome, NOT last_used: every recall bumps
+            # last_used, so merely being retrieved would keep a fragment alive forever.
+            age = t - (f.last_credited or f.created or t)
+            return f.bound(-1.0) * (0.5 ** (age / half)) + (1.0 if f.kind == "preference" else 0.0)
+
+        out: list[Fragment] = []
+
+        def evict(group: list[Fragment], cap: int) -> None:
+            excess = len(group) - max(0, cap)
+            if excess > 0:
+                out.extend(sorted((f for f in group if not pinned(f)), key=lambda f: (keep_score(f), f.id))[:excess])
+
+        for kind in KINDS:
+            evict([f for f in active if f.kind == kind], int(p.kind_caps.get(kind, 256)))
+        if p.capacity is not None:
+            gone = {f.id for f in out}
+            evict([f for f in active if f.id not in gone], int(p.capacity))
+        return out
+
     def rollback(self, since: float) -> int:
-        """Undo every status transition recorded at or after `since` (newest first)."""
+        """Undo status transitions and restore their recorded evidence snapshots."""
         n = 0
         for row in self.soup.ledger(since=since, limit=100000):
-            if row["op"] == "status" and row["fragment_id"] is not None and row["before"]:
-                self.soup.set_status(row["fragment_id"], row["before"], f"rollback of seq {row['seq']}")
-                n += 1
+            if row["op"] != "status" or row["fragment_id"] is None or not row["before"]:
+                continue
+            snapshot = {}
+            try:
+                decoded = json.loads(row["detail"] or "")
+                if isinstance(decoded, dict):
+                    snapshot = decoded
+            except (TypeError, ValueError):
+                pass
+            self.soup.set_status(row["fragment_id"], row["before"], f"rollback of seq {row['seq']}")
+            if snapshot and {k for k in ("support", "wins", "losses") if k in snapshot}:
+                with self.soup._lock, self.soup.db:
+                    self.soup.db.execute(
+                        "UPDATE fragments SET support=?, wins=?, losses=? WHERE id=?",
+                        (int(snapshot.get("support", 1)), float(snapshot.get("wins", 0.0)),
+                         float(snapshot.get("losses", 0.0)), int(row["fragment_id"])),
+                    )
+            n += 1
         return n

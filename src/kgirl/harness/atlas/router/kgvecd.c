@@ -12,8 +12,13 @@
  *
  * Results are ranked by score, then by matrix position. vectors.py implements the
  * same ranking and a test holds the two to it.
+ *
+ * File sizes and offsets are 64-bit throughout (u64, off_t, pread): a matrix past 2 GiB, or one whose
+ * per-row offsets pass 2^32, must not wrap. (On the 32-bit ARM router the file still has to fit the
+ * address space; it is mapped whole, so anything over 3 GiB is refused up front, never mis-read.)
  */
-typedef unsigned char u8; typedef signed char i8; typedef short i16;
+#define _FILE_OFFSET_BITS 64
+typedef unsigned char u8; typedef unsigned long long u64; typedef signed char i8; typedef short i16;
 typedef unsigned short u16; typedef unsigned int u32; typedef int i32;
 
 #define MAGIC_READY 0x5244474bu
@@ -39,11 +44,14 @@ static inline long sc6(long n, long a, long b, long c, long d, long e, long f) {
 static long sys_read(int f, void *b, long n) { return sc3(3, f, (long)b, n); }
 static long sys_write(int f, const void *b, long n) { return sc3(4, f, (long)b, n); }
 static int sys_open(const char *p) { return (int)sc3(5, (long)p, 0, 0); }
-static long sys_size(int f) { return sc3(19, f, 0, 2); }
+/* _llseek(fd, hi, lo, &result, SEEK_END): the plain lseek returns a 32-bit offset and wraps at 2 GiB. */
+static u64 sys_size(int f) { long long r = -1; return sc6(140, f, 0, 0, (long)&r, 2, 0) < 0 ? 0 : (u64)r; }
+/* pread64: the offset travels in an aligned register pair, after one padding register. */
+static long sys_pread(int f, void *b, long n, u64 off) { return sc6(180, f, (long)b, n, 0, (long)(u32)off, (long)(u32)(off >> 32)); }
 static void sys_exit(int c) { sc3(1, c, 0, 0); for (;;) {} }
 static void *map_check(long r) { return (r < 0 && r > -4096) ? (void *)0 : (void *)r; }
 static void *sys_alloc(long n) { return map_check(sc6(192, 0, n, 3, 0x22, -1, 0)); }
-static void *sys_mapfile(int f, long n) { return map_check(sc6(192, 0, n, 1, 1, f, 0)); }
+static void *sys_mapfile(int f, u64 n) { return map_check(sc6(192, 0, (long)n, 1, 1, f, 0)); }
 static u32 micros(void) { struct { long s, n; } t; sc3(263, 1, (long)&t, 0); return (u32)t.s * 1000000u + (u32)t.n / 1000u; }
 void *memset(void *d, int c, unsigned n) { volatile u8 *p = d; while (n--) *p++ = (u8)c; return d; }
 void *memcpy(void *d, const void *s, unsigned n) { volatile u8 *p = d; const u8 *q = s; while (n--) *p++ = *q++; return d; }
@@ -61,10 +69,11 @@ void __aeabi_memcpy8(void *d, const void *s, unsigned n) { memcpy(d, s, n); }
 static long sys_read(int f, void *b, long n) { return read(f, b, n); }
 static long sys_write(int f, const void *b, long n) { return write(f, b, n); }
 static int sys_open(const char *p) { return open(p, O_RDONLY); }
-static long sys_size(int f) { return lseek(f, 0, SEEK_END); }
+static u64 sys_size(int f) { off_t r = lseek(f, 0, SEEK_END); return r < 0 ? 0 : (u64)r; }
+static long sys_pread(int f, void *b, long n, u64 off) { return pread(f, b, (size_t)n, (off_t)off); }
 static void sys_exit(int c) { _exit(c); }
 static void *sys_alloc(long n) { void *r = mmap(0, n, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); return r == MAP_FAILED ? (void *)0 : r; }
-static void *sys_mapfile(int f, long n) { void *r = mmap(0, n, 1, MAP_SHARED, f, 0); return r == MAP_FAILED ? (void *)0 : r; }
+static void *sys_mapfile(int f, u64 n) { void *r = mmap(0, (size_t)n, 1, MAP_SHARED, f, 0); return r == MAP_FAILED ? (void *)0 : r; }
 static u32 micros(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u32)t.tv_sec * 1000000u + (u32)(t.tv_nsec / 1000); }
 #endif
 
@@ -123,24 +132,27 @@ int main(int argc, char **argv) {
   if (argc != 2) die("usage: kgvecd MATRIX");
   int fd = sys_open(argv[1]);
   if (fd < 0) die("cannot open matrix");
-  long size = sys_size(fd);
-  if (size < (long)HEADER) die("matrix too small");
-  const u8 *file = sys_mapfile(fd, size);
-  if (!file) die("cannot map matrix");
-  const u32 *h = (const u32 *)file;
-  if (file[0] != 'K' || file[1] != 'G' || file[2] != 'V' || file[3] != 'M') die("bad magic");
+  u64 size = sys_size(fd);
+  if (size < (u64)HEADER) die("matrix too small");
+  u32 h[HEADER / 4];
+  if (sys_pread(fd, h, HEADER, 0) != (long)HEADER) die("cannot read header");
+  const u8 *magic = (const u8 *)h;
+  if (magic[0] != 'K' || magic[1] != 'G' || magic[2] != 'V' || magic[3] != 'M') die("bad magic");
   if (h[1] != 1u) die("unsupported version");
   u32 N = h[2], D = h[3], Db = D / 8u;
   if (D == 0 || D > MAX_DIM || D % 8u) die("bad dimension");
-  if ((unsigned long long)size != (unsigned long long)HEADER + 4ull * N + (unsigned long long)N * Db + (unsigned long long)N * D)
+  if (size != (u64)HEADER + 4ull * N + (u64)N * Db + (u64)N * D)
     die("matrix size does not match its header");
+  if (sizeof(void *) == 4 && size > 0xC0000000ull) die("matrix too large to map on this device");
+  const u8 *file = sys_mapfile(fd, size);
+  if (!file) die("cannot map matrix");
   const u32 *ids = (const u32 *)(file + HEADER);
-  const u8 *bits = file + HEADER + 4u * N;
-  const i8 *vals = (const i8 *)(bits + N * Db);
+  const u8 *bits = file + HEADER + 4ull * N;
+  const i8 *vals = (const i8 *)(bits + (u64)N * Db);
 
   /* Pull the coarse matrix into the page cache so the first query doesn't wait on USB. */
   volatile u8 touch = 0;
-  for (u32 i = 0; i < N * Db; i += 4096u) touch ^= bits[i];
+  for (u64 i = 0; i < (u64)N * Db; i += 4096u) touch ^= bits[i];
 
   u16 *dist = xalloc((long)(N ? N : 1u) * 2);
   u32 *hist = xalloc((long)(D + 2u) * 4);
@@ -166,7 +178,7 @@ int main(int argc, char **argv) {
 
     for (u32 i = 0; i <= D; i++) hist[i] = 0;
     for (u32 n = 0; n < N; n++) {
-      u32 d = hamming(qb, bits + n * Db, Db);
+      u32 d = hamming(qb, bits + (u64)n * Db, Db);
       dist[n] = (u16)d;
       hist[d]++;
     }
@@ -181,7 +193,7 @@ int main(int argc, char **argv) {
         if (!ties) continue;
         ties--;
       }
-      i32 s = dot8(qv, vals + n * D, D);
+      i32 s = dot8(qv, vals + (u64)n * D, D);
       if (found < k) {
         u32 j = found++;
         while (j > 0 && top[j - 1].score < s) { top[j] = top[j - 1]; pos[j] = pos[j - 1]; j--; }

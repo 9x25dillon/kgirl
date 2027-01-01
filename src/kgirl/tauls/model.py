@@ -318,8 +318,9 @@ class CausalKFP(nn.Module):
             var = (s2 / n - mean * mean).clamp_min(0.0)
             gains = 1.0 / (var + self.eps)
             gains = (gains / gains.mean(-1, keepdim=True)).to(x.dtype)
-            if collect:
-                self.last_fluctuation = var.mean()
+            # Keep this current on every forward so the trainer can guard the
+            # feedback path even between log records.
+            self.last_fluctuation = var.mean()
         return x - self.weight * gains * self.up(self.down(x))
 
 
@@ -498,8 +499,16 @@ class TAULS(nn.Module):
             cache.pos += S
         return x
 
+    def lower(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """LGD-LR waist input: encode token ids into final hidden states."""
+        return self.features(input_ids)
+
     def logits_of(self, x: torch.Tensor) -> torch.Tensor:
         return self._logits(x)
+
+    def upper(self, hidden: torch.Tensor) -> torch.Tensor:
+        """LGD-LR waist output: project hidden states into vocabulary logits."""
+        return self.logits_of(hidden)
 
     def _nll(self, logits: torch.Tensor, t: torch.Tensor, reduction: str) -> torch.Tensor:
         if self.cfg.loss == "softmax":
@@ -527,13 +536,28 @@ class TAULS(nn.Module):
         last_l = max(i for i, p in enumerate(self._slots) if p[0] == "L")
         last_h = len(self._slots) - 1
         one_step = self.cfg.one_step_grad and torch.is_grad_enabled()
+        scale_inject = not self.cfg.inject_norm
+        inv_sqrt2 = 1.0 / math.sqrt(2.0)
+        inv_sqrt3 = 1.0 / math.sqrt(3.0)
+        seen_l = seen_h = False
         for i, plan in enumerate(self._slots):
             graded = not one_step or i in (last_l, last_h)
             with torch.set_grad_enabled(graded and torch.is_grad_enabled()):
                 if plan[0] == "L":
-                    z_l = self._stack(self.norm_l(z_l + z_h + x), plan, pos0, cache, collect)
+                    s_l = z_l + z_h + x
+                    if scale_inject:
+                        if seen_h:
+                            s_l = s_l * inv_sqrt3
+                        elif seen_l:
+                            s_l = s_l * inv_sqrt2
+                    z_l = self._stack(self.norm_l(s_l), plan, pos0, cache, collect)
+                    seen_l = True
                 else:
-                    z_h = self._stack(self.norm_h(z_h + z_l), plan, pos0, cache, collect)
+                    s_h = z_h + z_l
+                    if scale_inject and seen_h:
+                        s_h = s_h * inv_sqrt2
+                    z_h = self._stack(self.norm_h(s_h), plan, pos0, cache, collect)
+                    seen_h = True
         return z_h
 
     def _logits(self, x: torch.Tensor) -> torch.Tensor:
@@ -580,20 +604,30 @@ class TAULS(nn.Module):
     def generate(self, prompt: list[int], max_new: int, temperature: float = 0.8, top_k: int = 50,
                  top_p: float = 0.95, stop: set[int] | None = None, sampler: chaos.Sampler | None = None,
                  prefill_chunk: int = 256) -> list[int]:
-        """Sample with a KV cache. Randomness comes from a chaos stream; temperature 0 is greedy."""
+        """Sample with a KV cache. Randomness comes from a chaos stream; temperature 0 is greedy.
+
+        Prompt tokens are preserved first (reserving at least min(max_new, ctx // 4) output slots when the prompt
+        exceeds ctx), so a large `max_new` never wipes out a prompt that fits inside `ctx`.
+        """
         was = self.training
         self.eval()
         sampler = sampler or chaos.Sampler(self.cfg.init_seed, chaos.stream_id("generate"))
         device = self.embed.weight.device
-        keep = max(1, self.cfg.ctx - max_new)
+        req_new = max(0, int(max_new))
+        if req_new == 0:
+            self.train(was)
+            return []
+        reserve = min(req_new, max(1, self.cfg.ctx // 4))
+        keep = max(1, self.cfg.ctx - reserve)
         prompt = prompt[-keep:] or [0]
+        eff_new = max(1, min(req_new, self.cfg.ctx - len(prompt)))
         cache = self.new_cache()
         logits = None
         for i in range(0, len(prompt), prefill_chunk):
             chunk = torch.tensor([prompt[i:i + prefill_chunk]], device=device)
             logits = self(chunk, cache=cache).logits[0, -1]
         out: list[int] = []
-        for _ in range(max_new):
+        for _ in range(eff_new):
             if cache.pos >= self.cfg.ctx:
                 break
             tok = sample_token(logits.float(), temperature, top_k, top_p, float(sampler.uniform(1)[0]), self.cfg.loss)
@@ -644,18 +678,20 @@ _RESIDUAL_OUT = ("attn.out.weight", ".down.weight")
 def chaos_init_(model: TAULS) -> None:
     """Initialise every parameter from a chaos stream keyed by its name (order-independent).
 
-    Matrices ~ N(0, init_std²), residual output projections scaled by 1/√(2L) (GPT-2), RMSNorms = 1,
-    biases = 0, and the TA-ULS gains (KFP weight, regulator control, mixer, recurrence) = 0 so each
-    block starts as the plain transformer it extends.
+    Matrices ~ N(0, init_std²), residual output projections scaled by 1/√(2·L_eff) (GPT-2; L_eff = scheduled block
+    applications in hierarchical mode so recurrent stacks keep unit residual variance), RMSNorms = 1, biases = 0,
+    and the TA-ULS gains (KFP weight, regulator control, mixer, recurrence) = 0 so each block starts as the plain
+    transformer it extends.
     """
     cfg = model.cfg
+    eff_layers = sum(len(p[2]) for p in model._slots) if cfg.h_cycles else cfg.n_layers
     for name, p in model.named_parameters():
         if name.endswith(_ZERO) or name.endswith(".bias"):
             p.zero_()
         else:
             std = cfg.init_std
             if name.endswith(_RESIDUAL_OUT) and "kfp" not in name:
-                std /= math.sqrt(2 * cfg.n_layers)
+                std /= math.sqrt(2 * max(1, eff_layers))
             z = chaos.normal(p.numel(), cfg.init_seed, chaos.stream_id("init", name))
             p.copy_(torch.from_numpy(z).view_as(p).to(p.dtype) * std)
     for m in model.modules():

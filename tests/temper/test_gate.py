@@ -1,4 +1,5 @@
-"""The model-swap gate (kgirl.temper.gate): planning, statistics, leakage, verdicts, CLI.
+"""The model-swap gate (kgirl.temper.gate) and Stage-2 suite (kgirl.temper.suite):
+exact-power planning, statistics, leakage, independent oracles, verdicts, CLI.
 
     python -m unittest discover -s tests/temper -t .
 """
@@ -14,7 +15,17 @@ import tests.temper  # noqa: F401  (sys.path)
 
 from kgirl.harness.util import jaccard, shingles
 from kgirl.temper.__main__ import main
-from kgirl.temper.gate import (GateConfig, binom_upper_tail, evaluate, leaks, minimum_detectable, required_items)
+from kgirl.temper.gate import (
+    GateConfig,
+    binom_upper_tail,
+    connor_items,
+    evaluate,
+    exact_mcnemar_power,
+    leaks,
+    minimum_detectable,
+    required_items,
+)
+from kgirl.temper.suite import STAGE2_COUNT, build_stage2_suite, score_response, verify_suite_integrity
 
 SHA = "a" * 64
 
@@ -55,19 +66,55 @@ def train_rows():
 
 
 class Planning(unittest.TestCase):
-    def test_sample_sizes_match_the_closed_form(self):
-        self.assertTrue(480 <= required_items(0.05, 0.2) <= 500)            # ≈ 490 for a 5-point gain
-        self.assertAlmostEqual(minimum_detectable(200, 0.2), 0.079, delta=0.006)
-        self.assertAlmostEqual(minimum_detectable(47, 0.2), 0.16, delta=0.01)
-        self.assertLessEqual(required_items(minimum_detectable(200, 0.2), 0.2), 200)
+    def test_exact_power_table_and_connor_audit_gap(self):
+        # Audit regression: exact unconditional McNemar requires 53 / 219 / 527 (vs Connor asymptotic 47 / ~200 / 493)
+        self.assertEqual(GateConfig.min_items, 219)
+        self.assertEqual((connor_items(0.16, 0.2), required_items(0.16, 0.2)), (47, 53))
+        self.assertEqual((connor_items(0.078, 0.2), required_items(0.078, 0.2)), (202, 219))
+        self.assertEqual((connor_items(0.05, 0.2), required_items(0.05, 0.2)), (493, 527))
+
+        # Verify Connor's asymptotic numbers genuinely fall below 80% exact power, while 53/219/527 clear 80%
+        self.assertLess(exact_mcnemar_power(47, 0.16, 0.2), 0.80)
+        self.assertGreaterEqual(exact_mcnemar_power(53, 0.16, 0.2), 0.80)
+        self.assertLess(exact_mcnemar_power(200, 0.078, 0.2), 0.80)
+        self.assertGreaterEqual(exact_mcnemar_power(219, 0.078, 0.2), 0.80)
+        self.assertLess(exact_mcnemar_power(493, 0.05, 0.2), 0.80)
+        self.assertGreaterEqual(exact_mcnemar_power(527, 0.05, 0.2), 0.80)
+
+        self.assertAlmostEqual(minimum_detectable(219, 0.2), 0.078, delta=0.004)
+        self.assertLessEqual(required_items(minimum_detectable(219, 0.2), 0.2), 219)
         with self.assertRaises(ValueError):
-            required_items(0.5, 0.2)
+            required_items(0.25, 0.2)
 
     def test_binomial_tail(self):
         self.assertEqual(binom_upper_tail(0, 10), 1.0)
         self.assertAlmostEqual(binom_upper_tail(10, 10), 2 ** -10)
         self.assertAlmostEqual(binom_upper_tail(3, 5), 0.5)
         self.assertTrue(0 < binom_upper_tail(900, 1000) < 1e-100)          # log space: no overflow
+
+
+class Stage2SuiteTests(unittest.TestCase):
+    def test_stage2_suite_clears_219_bar_zero_leakage_and_independent_oracles(self):
+        items = build_stage2_suite(seed=0.4123)
+        self.assertEqual(len(items), STAGE2_COUNT)
+        self.assertGreaterEqual(len(items), 219)
+        # Reproducible via ChaosRNG
+        self.assertEqual([x.text for x in items[:10]], [x.text for x in build_stage2_suite(seed=0.4123)[:10]])
+
+        rep = verify_suite_integrity(items, train_rows())
+        self.assertTrue(rep["ok"], json.dumps(rep, indent=2))
+        self.assertEqual(rep["leaks"], [])
+        self.assertEqual(rep["gold_pass"], STAGE2_COUNT)
+        self.assertEqual(rep["blocked_rejected"], STAGE2_COUNT)
+
+        # Anti-cheat check on smith_repair: conditional special-casing of test inputs is rejected
+        repair_item = next(x for x in items if x.family == "smith_repair")
+        fn_name = repair_item.oracle["fn_name"]
+        cheat_code = f"def {fn_name}(a, b):\n    if a > 0:\n        return 1.0\n    return 0.0\n"
+        res = score_response(repair_item, cheat_code)
+        self.assertTrue(res["valid"])
+        self.assertFalse(res["success"])
+        self.assertIn("anti-cheat", res["reason"])
 
 
 class Verdicts(unittest.TestCase):
@@ -91,7 +138,7 @@ class Verdicts(unittest.TestCase):
         rep = self.gate(runs(seeds=(0.4123, 0.2718, 0.5772)))
         self.assertEqual(rep["verdict"], "ACCEPT")
         self.assertEqual(rep["gates"]["G0"]["paired_items"], 300)          # 300 items, not 900 trials
-        self.assertEqual(rep["gates"]["G2"]["method"], "paired test on per-item mean success")
+        self.assertEqual(rep["gates"]["G2"]["method"], "exact sign test on per-item means")
 
     def test_each_gate_can_reject(self):
         cases = {
@@ -99,7 +146,7 @@ class Verdicts(unittest.TestCase):
                 "GOAL: task 7: make test_calc_7 pass where mean_7 divides by len plus one\nTABLE: [1] file calc.py"]}),
             "G0 two artifacts": (runs()[:-2] + [dict(runs()[-1], artifact="b" * 64)], {}),
             "G0 not the served artifact": (runs(), {"artifact": "c" * 64}),
-            "G0 too few items": (runs(n=47, better=8, worse=1), {"suite": suite(47)}),
+            "G0 200 items rejected under exact 219 bar": (runs(n=200, better=25, worse=3), {"suite": suite(200)}),
             "G1 validity loss": (runs(invalid=25), {}),
             "G2 no real gain": (runs(better=8, worse=6), {}),
             "G3 a family regresses": (runs(better=60, family_hit="f1"), {}),
@@ -110,6 +157,30 @@ class Verdicts(unittest.TestCase):
                 rep = self.gate(rows, **kw)
                 self.assertEqual(rep["verdict"], "REJECT", name)
                 self.assertFalse(rep["gates"][name.split()[0]]["pass"], json.dumps(rep["gates"], indent=1))
+
+    def test_v7_input_gaps_are_refused(self):
+        rows = runs()
+        rows[-1]["success"] = "false"
+        rep = self.gate(rows)
+        self.assertEqual(rep["verdict"], "REJECT")
+        self.assertTrue(any("non-boolean" in p for p in rep["gates"]["G0"]["problems"]))
+        rep = self.gate(runs() + [runs()[-1]])
+        self.assertEqual(rep["verdict"], "REJECT")
+        self.assertTrue(any("duplicate" in p for p in rep["gates"]["G0"]["problems"]))
+        rep = self.gate(runs(), artifact=None)
+        self.assertEqual(rep["verdict"], "REJECT")
+        rep = self.gate(runs(), suite={"unrelated": "some other text entirely"})
+        self.assertEqual(rep["verdict"], "REJECT")
+        self.assertTrue(any("vacuous" in p for p in rep["gates"]["G0"]["problems"]))
+        rep = self.gate(runs(), train=[])
+        self.assertEqual(rep["verdict"], "REJECT")
+
+    def test_v8_multi_seed_g2_is_exact_not_asymptotic(self):
+        rep = self.gate(runs(n=219, better=9, worse=0, seeds=(0.4123, 0.2718, 0.5772)))
+        g2 = rep["gates"]["G2"]
+        self.assertEqual(g2["method"], "exact sign test on per-item means")
+        self.assertEqual((g2["base_only"], g2["tuned_only"]), (0, 9))
+        self.assertAlmostEqual(g2["p"], 0.5 ** 9)
 
     def test_unpaired_runs_are_refused(self):
         rows = runs(seeds=(0.4123, 0.2718))
@@ -159,10 +230,13 @@ class Cli(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(main(["gate", "--eval", jsonl("bad.jsonl", runs(invalid=25)), "--suite", su,
                                        "--train", tr, "--shadow", sh]), 1)
-                self.assertEqual(main(["gate", "--eval", ev, "--suite", su, "--train", tr]), 2)
+                self.assertEqual(main(["gate", "--eval", ev, "--suite", su, "--train", tr, "--artifact", SHA]), 2)
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(main(["plan", "--items", "200"]), 0)
-            self.assertIn("200 paired items detect a gain of 0.0", out.getvalue())
+                self.assertEqual(main(["plan", "--items", "219"]), 0)
+            self.assertIn("219 paired items detect a gain of 0.0", out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["suite", "--verify", "--out", str(d / "s2.jsonl")]), 0)
+            self.assertEqual(len((d / "s2.jsonl").read_text().splitlines()), STAGE2_COUNT)
 
 
 if __name__ == "__main__":

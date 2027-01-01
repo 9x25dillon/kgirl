@@ -28,7 +28,8 @@ class ScriptedBackend:
         return self._ok
 
     def complete(self, system: str, messages: list[Message], max_tokens: int = 1024,
-                 temperature: float = 0.2, stop: list[str] | None = None) -> Completion:
+                 temperature: float = 0.2, stop: list[str] | None = None, format: dict | None = None,
+                 usage: dict | None = None) -> Completion:
         if not self._ok:
             raise BackendError("scripted backend disabled")
         self.calls.append((system, list(messages)))
@@ -38,4 +39,7 @@ class ScriptedBackend:
             text = self._queue.pop(0)
         else:
             raise BackendError("scripted backend exhausted")
-        return Completion(text, self.model, self.name, sum(len(m.content) for m in messages) // 4, len(text) // 4)
+        comp = Completion(text, self.model, self.name, sum(len(m.content) for m in messages) // 4, len(text) // 4)
+        if usage is not None:
+            usage.update(input_tokens=comp.input_tokens, output_tokens=comp.output_tokens, done_reason="stop")
+        return comp

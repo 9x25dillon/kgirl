@@ -8,7 +8,8 @@ accepted run as a *routine*, a sequence of (op, target key, arg), and at every s
        and whose steps so far match the agent's steps so far (strict prefix)
     2. resolves the routine's next target key against the CURRENT table
        (keys drop line numbers, so routines survive code motion)
-    3. combines votes:  confidence = 1 − Π (1 − c_r),  c_r = sim_r · (1 − ½^(support_r + 1))
+    3. combines evidence per action, then discounts confidence when different actions compete.
+       This score is a replay heuristic, not a calibrated probability of correctness.
 
 If confidence ≥ threshold, Jev acts on the proposal without calling the model.
 The proposal still goes through the strict decision parser, the environment still
@@ -47,7 +48,32 @@ def label_key(label: str) -> str:
 def goal_similarity(a: str, b: str) -> float:
     ua = {w.lower() for w in _WORDS.findall(a)}
     ub = {w.lower() for w in _WORDS.findall(b)}
+    # Empty goals have no lexical evidence in common.  Returning 1.0 for two
+    # empty sets would make punctuation-only goals look like a strong match.
+    if not ua and not ub:
+        return 0.0
     return 0.5 * jaccard(ua, ub) + 0.5 * jaccard(shingles(a, 2), shingles(b, 2))
+
+
+def action_confidences(votes: dict[str, list[float]]) -> dict[str, float]:
+    """Discount competing action evidence; scores are heuristics, not probabilities."""
+    evidence: dict[str, float] = {}
+    for action, contributions in votes.items():
+        miss = 1.0
+        for c in contributions:
+            miss *= 1.0 - c
+        evidence[action] = 1.0 - miss
+    total = max(1.0, sum(evidence.values()))
+    return {action: value / total for action, value in evidence.items()}
+
+
+def choose_action(votes: dict[str, list[float]]) -> tuple[str | None, float]:
+    """Choose the strongest action; equal alternatives tie in lexical order."""
+    scores = action_confidences(votes)
+    if not scores:
+        return None, 0.0
+    best = min(scores, key=lambda action: (-scores[action], action))
+    return best, scores[best]
 
 
 @dataclass(frozen=True)
@@ -68,10 +94,32 @@ class Routine:
 
 
 @dataclass(frozen=True)
+class RoutineCandidate:
+    line: str
+    confidence: float
+    routines: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class Proposal:
     line: str
     confidence: float
     routines: tuple[int, ...]
+    alternatives: tuple[RoutineCandidate, ...] = ()
+
+    def advice(self) -> list[dict]:
+        """Capped historical options for deliberation; considering them earns no credit."""
+        candidates = self.alternatives or (RoutineCandidate(self.line, self.confidence, self.routines),)
+        rows = []
+        for candidate in candidates[:3]:
+            ids = sorted({fid for fid in candidate.routines if fid > 0})
+            rows.append({
+                "action": inline(candidate.line, 200),
+                "confidence": round(candidate.confidence, 4),
+                "fragment_ids": ids[:8],
+                "additional_sources": max(0, len(ids) - 8),
+            })
+        return rows
 
 
 @dataclass
@@ -112,7 +160,7 @@ class Intuition:
                 continue
             nxt = r.steps[len(done)]
             if nxt.op in needs_target:
-                if nxt.key not in keys:
+                if keys.count(nxt.key) != 1:
                     continue
                 line = f"{nxt.op} {keys.index(nxt.key)}"
             else:
@@ -121,15 +169,12 @@ class Intuition:
                 line += f" :: {nxt.arg}"
             c = sim * (1 - 0.5 ** (r.support + 1)) * (0.5 + r.utility)
             votes.setdefault(line, []).append(min(c, 0.99))
-            sources.setdefault(line, []).append(r.fragment_id if r.fragment_id is not None else -i)
+            sources.setdefault(line, []).append(r.fragment_id if r.fragment_id is not None else -(i + 1))
         if not votes:
             return None
-        best, conf = None, 0.0
-        for line, cs in votes.items():
-            miss = 1.0
-            for c in cs:
-                miss *= 1 - c
-            if 1 - miss > conf:
-                best, conf = line, 1 - miss
+        scores = action_confidences(votes)
+        ranked = sorted(scores, key=lambda line: (-scores[line], line))
+        best = ranked[0]
+        alternatives = tuple(RoutineCandidate(line, scores[line], tuple(sources[line])) for line in ranked[:3])
         self.proposals += 1
-        return Proposal(best, conf, tuple(sources[best]))
+        return Proposal(best, scores[best], tuple(sources[best]), alternatives)

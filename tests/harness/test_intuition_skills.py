@@ -6,7 +6,7 @@ from pathlib import Path
 from tests.harness._fixtures import BUGGY_REPO, write
 from tests.harness.test_jev import VERIFY, good_decider, llm
 
-from kgirl.harness.jev import CODE_OPS, CodeEnvironment, Jev, JevConfig, Swarm, SwarmConfig
+from kgirl.harness.jev import CODE_OPS, CodeEnvironment, Jev, JevConfig, Swarm, SwarmConfig, promote_trajectories
 from kgirl.harness.jev.env import Element
 from kgirl.harness.assistant import Assistant
 from kgirl.harness.hermes import Router
@@ -91,6 +91,7 @@ class SwarmLearningTests(unittest.TestCase):
                     cfg = SwarmConfig(size=3, temperatures=(0.1, 0.5, 0.9), jev=JevConfig(max_steps=6))
                     res = Swarm(counting, soup, config=cfg).run(GOAL, base / "calc", VERIFY)
                     self.assertIsNotNone(res.winner)
+                    promote_trajectories(res, soup)
                     per_run.append(len(jev_calls))
                 self.assertLess(per_run[1], per_run[0])
                 self.assertTrue(any(t.intuition_steps for t in res.trajectories))

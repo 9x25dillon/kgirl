@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from pathlib import PurePosixPath
 
+from ...access_rules import restricted_name
+
 _PLACEHOLDER = re.compile(r"your|example|placeholder|changeme|dummy|redacted|xxxx|\*\*\*|<|\$\{|\{\{", re.I)
 
 _NAME_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -54,6 +56,10 @@ def secret_reason(path: str, text: str) -> str | None:
     for rule, pattern in _NAME_RULES:
         if pattern.search(name):
             return rule
+    # Classify contents independently of access policy for source, docs and public keys.
+    # Tool boundaries enforce restricted_path before opening any of these.
+    if restricted_name(path) and not name.lower().endswith((".py", ".md", ".pub")):
+        return "protected credential path"
     for rule, pattern in _TOKEN_RULES:
         if pattern.search(text):
             return rule

@@ -121,19 +121,29 @@ class Matrix:
             raise ValueError(f"query has {v.shape[0]} dimensions, matrix has {self.dim}")
         return to_bits(v).tobytes(), to_int8(v, self.scale).tobytes()
 
-    def search(self, query_bits: bytes, query_vals: bytes, k: int = 20, shortlist: int = 400) -> list[tuple[int, int]]:
-        """Return (id, score), best first; `shortlist` is how many coarse hits get the fine pass."""
-        k = min(k, self.count)
+    def search(self, query_bits: bytes, query_vals: bytes, k: int = 20, shortlist: int = 400,
+               allow: "np.ndarray | None" = None) -> list[tuple[int, int]]:
+        """Return (id, score), best first; `shortlist` is how many coarse hits get the fine pass.
+
+        `allow` restricts the search to rows whose id is in it, before ranking: the coarse and fine passes see
+        only those rows, so the top k are the top k of that subset (not the global top k, filtered)."""
+        rows = None
+        if allow is not None:
+            rows = np.flatnonzero(np.isin(self.ids, allow))
+        total = self.count if rows is None else len(rows)
+        k = min(k, total)
         if k <= 0:
             return []
-        want = max(min(shortlist, self.count), k)
+        want = max(min(shortlist, total), k)
         q = np.frombuffer(query_bits, dtype=np.uint8)
-        dist = np.bitwise_count(self.bits ^ q).sum(axis=1)
+        bits = self.bits if rows is None else self.bits[rows]
+        dist = np.bitwise_count(bits ^ q).sum(axis=1)
         picks = np.argsort(dist, kind="stable")[:want]
         picks.sort()
-        scores = self.vals[picks].astype(np.int32) @ np.frombuffer(query_vals, dtype=np.int8).astype(np.int32)
+        at = picks if rows is None else rows[picks]  # positions in the whole matrix, still in file order
+        scores = self.vals[at].astype(np.int32) @ np.frombuffer(query_vals, dtype=np.int8).astype(np.int32)
         order = np.argsort(-scores, kind="stable")[:k]
-        return [(int(self.ids[picks[i]]), int(scores[i])) for i in order]
+        return [(int(self.ids[at[i]]), int(scores[i])) for i in order]
 
 
 def _batches(items: list, size: int) -> Iterable[list]:

@@ -13,7 +13,10 @@
 The chain is tamper-evident, not tamper-proof: someone who can write the file can rewrite the whole chain.
 Exporting the head hash elsewhere (the soulpack's `signing.checksum`) is what pins it.
 
-Concurrency: WAL journal, one connection per MatrixDB, writes inside explicit transactions.
+Concurrency: WAL journal, one connection per MatrixDB, writes inside explicit transactions. Every statement,
+reads included, runs under the store's lock with its rows fetched before the lock is released (`_LockedDB`), so a
+reader on another thread never steps into a writer's open transaction. `batch()` holds one transaction open
+across many writes (a holo build), instead of one commit per record.
 """
 
 from __future__ import annotations
@@ -25,9 +28,10 @@ import sqlite3
 import threading
 import time
 import zlib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterator, Optional
 
 import numpy as np
 
@@ -103,13 +107,53 @@ class Event:
     hash: str
 
 
+class _Rows:
+    """A statement's result, fetched in full while the lock was held: rows, `fetchone`, `fetchall`, `lastrowid`."""
+
+    __slots__ = ("rows", "lastrowid", "rowcount")
+
+    def __init__(self, rows: list, lastrowid: Optional[int], rowcount: int):
+        self.rows, self.lastrowid, self.rowcount = rows, lastrowid, rowcount
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self) -> list:
+        return list(self.rows)
+
+
+class _LockedDB:
+    """The store's one SQLite connection with every statement run under the store's (re-entrant) lock and its rows
+    read before the lock is let go. Same pattern as harness/mind/conversations.py."""
+
+    def __init__(self, conn: sqlite3.Connection, lock):
+        self._conn, self._lock = conn, lock
+
+    def execute(self, sql: str, args=()) -> _Rows:
+        with self._lock:
+            cur = self._conn.execute(sql, args)
+            return _Rows(cur.fetchall(), cur.lastrowid, cur.rowcount)
+
+    def executescript(self, script: str) -> None:
+        with self._lock:
+            self._conn.executescript(script)
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+
 class MatrixDB:
     def __init__(self, path: str | Path = ":memory:"):
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._lock = threading.RLock()
+        self._depth = 0                    # open batch() nesting; the transaction is shared while it is > 0
+        self._db = _LockedDB(sqlite3.connect(self.path, check_same_thread=False, isolation_level=None), self._lock)
         self._db.execute("PRAGMA foreign_keys=ON")
         if self.path != ":memory:":
             self._db.execute("PRAGMA journal_mode=WAL")
@@ -127,7 +171,27 @@ class MatrixDB:
     # ------------------------------------------------------------------------------------------- transactions
 
     def _tx(self):
-        return _Tx(self._db, self._lock)
+        return _Tx(self)
+
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        """One transaction for many writes: everything inside commits together on exit, or is rolled back if the
+        block raises. Nests (the outermost block owns the transaction). Other threads wait on the lock meanwhile."""
+        with self._lock:
+            if self._depth == 0:
+                self._db.execute("BEGIN IMMEDIATE")
+            self._depth += 1
+            try:
+                yield
+            except BaseException:
+                self._depth -= 1
+                if self._depth == 0:
+                    self._db.execute("ROLLBACK")
+                raise
+            else:
+                self._depth -= 1
+                if self._depth == 0:
+                    self._db.execute("COMMIT")
 
     # ------------------------------------------------------------------------------------------- matrices
 
@@ -236,22 +300,42 @@ class MatrixDB:
         rows = self._db.execute(q + " ORDER BY seq LIMIT ?", args + [limit]).fetchall()
         return [Event(entity, r[0], r[1], r[2], json.loads(r[3]), r[4], r[5]) for r in rows]
 
+    def events_since(self, entity: str, event: str, after_seq: int = 0) -> list[tuple[int, Any]]:
+        """(seq, payload) of this entity's `event` rows with seq >= after_seq, oldest first. The payload is the
+        stored JSON, decoded. `after_seq` is the next sequence number wanted, so a reader that has consumed up to
+        sequence `n` continues with `n + 1`, and the default 0 returns everything (sequences start at 0)."""
+        eid = self.entity_id(entity)
+        rows = self._db.execute("SELECT seq, payload FROM ledger WHERE entity=? AND event=? AND seq>=? ORDER BY seq",
+                                (eid, event, int(after_seq))).fetchall()
+        return [(r[0], json.loads(r[1])) for r in rows]
+
     def head(self, entity: str) -> str:
         row = self._db.execute("SELECT hash FROM ledger WHERE entity=? ORDER BY seq DESC LIMIT 1",
                                (self.entity_id(entity),)).fetchone()
         return row[0] if row else GENESIS
 
-    def verify(self, entity: str) -> dict:
-        """Recompute the hash chain. Returns ok, length, head and the first broken sequence number (or None)."""
+    def verify(self, entity: str, expected_head: str | None = None,
+               expected_seq: int | None = None) -> dict:
+        """Recompute the hash chain and optionally compare an external head anchor.
+
+        ``expected_seq`` is the last expected sequence number (sequences start at
+        zero).  The optional anchors let callers detect a truncated valid tail
+        without changing the one-argument API.
+        """
         eid = self.entity_id(entity)
         rows = self._db.execute("SELECT seq, event, payload, prev, hash FROM ledger WHERE entity=? ORDER BY seq",
                                 (eid,)).fetchall()
         prev = GENESIS
         for expected, (seq, event, payload, stored_prev, stored) in enumerate(rows):
             if seq != expected or stored_prev != prev or chain_hash(prev, entity, seq, event, payload) != stored:
-                return {"ok": False, "length": len(rows), "broken_at": expected, "head": rows[-1][4]}
+                return {"ok": False, "length": len(rows), "broken_at": expected,
+                        "head": rows[-1][4] if rows else GENESIS}
             prev = stored
-        return {"ok": True, "length": len(rows), "broken_at": None, "head": prev}
+        seq_ok = expected_seq is None or (rows and int(rows[-1][0]) == int(expected_seq))
+        head_ok = expected_head is None or prev == expected_head
+        return {"ok": bool(seq_ok and head_ok), "length": len(rows),
+                "broken_at": None if seq_ok and head_ok else (len(rows) if not seq_ok else None),
+                "head": prev}
 
     def snapshot(self, entity: str, params: dict[str, np.ndarray], label: str, meta: Optional[dict] = None) -> dict:
         """Record every parameter tensor as a `weight` geometry under one label; returns {name: hash}."""
@@ -275,18 +359,47 @@ class MatrixDB:
         return [r[0] for r in self._db.execute(
             "SELECT label FROM geometries WHERE entity=? AND kind=? GROUP BY label ORDER BY MIN(id)", (eid, kind))]
 
+    def references(self, digest: Optional[str] = None, *, kind: Optional[str] = None,
+                   entity: Optional[str] = None) -> list[tuple[str, str]]:
+        """Distinct (matrix digest, entity name) pairs over geometries, ordered by (digest, entity name).
+        Read-only: who references a digest, which digests an entity owns, or every pair of a kind."""
+        q = "SELECT DISTINCT g.matrix, e.name FROM geometries g JOIN entities e ON e.id = g.entity"
+        clauses, args = [], []
+        if digest is not None:
+            clauses.append("g.matrix = ?")
+            args.append(digest)
+        if kind is not None:
+            clauses.append("g.kind = ?")
+            args.append(kind)
+        if entity is not None:
+            clauses.append("e.name = ?")
+            args.append(entity)
+        if clauses:
+            q += " WHERE " + " AND ".join(clauses)
+        return [(d, n) for d, n in self._db.execute(q + " ORDER BY g.matrix, e.name", args)]
+
 
 class _Tx:
-    def __init__(self, db: sqlite3.Connection, lock: threading.RLock):
-        self.db, self.lock = db, lock
+    """One write transaction, or, inside `batch()`, a part of the batch's (which commits it at the end)."""
+
+    def __init__(self, owner: "MatrixDB"):
+        self.owner = owner
+        self.nested = False
 
     def __enter__(self):
-        self.lock.acquire()
-        self.db.execute("BEGIN IMMEDIATE")
-        return self.db
+        self.owner._lock.acquire()
+        try:
+            self.nested = self.owner._depth > 0
+            if not self.nested:
+                self.owner._db.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            self.owner._lock.release()
+            raise
+        return self.owner._db
 
     def __exit__(self, exc_type, *_):
         try:
-            self.db.execute("ROLLBACK" if exc_type else "COMMIT")
+            if not self.nested:
+                self.owner._db.execute("ROLLBACK" if exc_type else "COMMIT")
         finally:
-            self.lock.release()
+            self.owner._lock.release()

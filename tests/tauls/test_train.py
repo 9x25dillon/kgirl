@@ -80,6 +80,38 @@ class TrainTests(unittest.TestCase):
             self.assertEqual(res["step"], 12)
             self.assertTrue(math.isfinite(res["last_eval"]["loss"]))
 
+    def test_opt_in_lgd_lr_training(self):
+        from kgirl.tauls.train import train
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            corpus(d)
+            res = train(cfg(d, "lgd", steps=2, eval_every=2, save_every=100, log_every=1,
+                            lgd_lr=True, lgd_lr_config={"span_max": 4, "max_draws": 128}),
+                        log=lambda *a: None)
+            self.assertEqual(res["step"], 2)
+            events = [json.loads(line) for line in (d / "lgd" / "metrics.jsonl").read_text().splitlines()]
+            train_event = next(e for e in events if e["event"] == "train")
+            self.assertIn("lgd_lr", train_event)
+            self.assertTrue(math.isfinite(train_event["lgd_lr"]["loss"]))
+
+    def test_resume_switching_into_lgd_lr_resets_guard(self):
+        from kgirl.tauls.train import train
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            corpus(d)
+            quiet = lambda *a: None  # noqa: E731
+            train(cfg(d, "switch", steps=3, eval_every=100, save_every=100, log_every=1, stability=False), log=quiet)
+            res = train(
+                cfg(d, "switch", steps=5, eval_every=5, save_every=100, log_every=1, stability=False,
+                    lgd_lr=True, lgd_lr_config={"span_max": 4, "max_draws": 128}),
+                resume=True,
+                log=quiet,
+            )
+            self.assertEqual(res["step"], 5)
+            ck = torch.load(d / "switch" / "latest.pt", map_location="cpu", weights_only=True)
+            self.assertTrue(ck["train_config"]["lgd_lr"])
+            self.assertEqual(ck["guard"]["seen"], 2)
+
 
 class GuardTests(unittest.TestCase):
     def test_coherence_thresholds(self):
@@ -100,6 +132,51 @@ class GuardTests(unittest.TestCase):
         ema = g.ema
         g.absorb("CRITICAL", 10.0)                             # a spike never raises its own threshold
         self.assertEqual((g.ema, g.skips, g.run), (ema, 1, 1))
+
+
+class KFPGuardTests(unittest.TestCase):
+    def test_kfp_guard_bounds_both_feedback_summaries(self):
+        from kgirl.tauls.train import _is_kfp_fluct_unhealthy
+
+        self.assertFalse(_is_kfp_fluct_unhealthy({"kfp_fluct": 2.0, "final_kfp_fluct": 4.0}, 4.0))
+        self.assertTrue(_is_kfp_fluct_unhealthy({"kfp_fluct": 65.0}, 64.0))
+        self.assertTrue(_is_kfp_fluct_unhealthy({"final_kfp_fluct": float("inf")}, 64.0))
+        self.assertFalse(_is_kfp_fluct_unhealthy({}, 64.0))
+
+    def test_kfp_guard_rejects_invalid_bound(self):
+        from kgirl.tauls.train import _is_kfp_fluct_unhealthy
+
+        with self.assertRaises(ValueError):
+            _is_kfp_fluct_unhealthy({}, 0.0)
+
+
+@unittest.skipUnless(HAVE_TORCH, "torch not installed")
+class ThermalCadenceTests(unittest.TestCase):
+    def test_thermal_probes_are_independent_of_log_cadence(self):
+        from kgirl.tauls.train import train
+
+        class CountingGuard:
+            def __init__(self) -> None:
+                self.phases: list[str] = []
+                self.last_reading = None
+
+            def check(self, phase: str = "") -> None:
+                self.phases.append(phase)
+
+            def provenance(self) -> dict:
+                return {"samples": len(self.phases)}
+
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            corpus(d)
+            guard = CountingGuard()
+            train(
+                cfg(d, "thermal", steps=4, eval_every=100, save_every=100, log_every=100,
+                    thermal_check_every=2, stability=False),
+                log=lambda *a: None,
+                thermal_guard_obj=guard,
+            )
+            self.assertEqual(guard.phases, ["train_init", "step:2", "step:4"])
 
 
 if __name__ == "__main__":

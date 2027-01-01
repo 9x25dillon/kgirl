@@ -19,6 +19,7 @@ resumed run sees exactly the batches an uninterrupted run would have seen.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -38,8 +39,43 @@ TEXT_EXTS = frozenset((
 SKIP_DIRS = frozenset((".git", "node_modules", "__pycache__", ".venv", "venv", "env", ".mypy_cache",
                        ".pytest_cache", ".tox", "dist", "build", "site-packages", ".ipynb_checkpoints",
                        "outputs", "runs", ".kgirl"))
+# These filters are intentionally conservative: a broad machine root must never turn private
+# runtime state, browser artifacts, or credential-shaped files into training data.
+SENSITIVE_DIRS = frozenset((
+    "private", "secrets", "credentials", "browser", "browsers", "chrome", "chromium", "firefox",
+    "profiles", "cookies", "cache", "caches", "agent_service", "wallets", "keystores",
+))
+SENSITIVE_NAMES = frozenset((
+    "history", "history.json", "history.jsonl", "cookies", "cookies.sqlite", "login data",
+    "logins.json", "key4.db", "wallet.dat", "credentials.json", "secrets.json",
+    "main wallet.json", "hand_off.md", "handoff.md", "agents.md",
+))
+SENSITIVE_GLOBS = ("*.env", ".env.*", "*.pem", "*.key", "*.crt", "*.cer", "*.p12", "*.pfx",
+                  "*.kdb", "*.kdbx", "*.sqlite", "*.sqlite3", "*.db", "*history*", "*cookies*",
+                  "*password*.json", "*password*.txt", "*password*.yaml", "*credential*.json", "*credential*.txt",
+                  "secret*.json", "secret*.txt", "secret*.yaml", "*wallet*", "*keystore*",
+                  "token", "tokens", "token.txt", "token.json", "*token*.json", "*token*.txt", "*token*.env",
+                  "*api_key*", "*apikey*", "*access_key*", "*private_key*", "id_rsa*", "authorized_keys",
+                  "*.asc", "*.gpg", "oauth*.json", "oauth*.db")
+LANGUAGE_BY_EXT = {
+    ".rs": "rust", ".html": "html", ".htm": "html", ".js": "javascript", ".mjs": "javascript",
+    ".cjs": "javascript", ".jsx": "javascript", ".ts": "typescript", ".tsx": "typescript",
+    ".py": "python", ".pyi": "python", ".md": "markdown", ".json": "json", ".css": "css",
+}
 MAX_BYTES = 1 << 20
 MAX_JSON_BYTES = 64 << 10
+
+
+def language_for_path(path: str | Path) -> str:
+    return LANGUAGE_BY_EXT.get(Path(path).suffix.lower(), "text")
+
+
+def _sensitive_path(path: Path, root: Path) -> bool:
+    rel_parts = {part.lower() for part in path.relative_to(root).parts[:-1]}
+    name = path.name.lower()
+    return bool(rel_parts.intersection(SENSITIVE_DIRS)
+                or name in SENSITIVE_NAMES
+                or any(fnmatch.fnmatch(name, pattern) for pattern in SENSITIVE_GLOBS))
 
 
 @dataclass(frozen=True)
@@ -48,6 +84,7 @@ class Document:
     path: str
     sha: str
     text: str
+    language: str = "text"
 
     def framed(self) -> str:
         return f"# file: {self.repo}/{self.path}\n{self.text}{EOT}"
@@ -77,7 +114,7 @@ def iter_documents(roots: Iterable[str | Path], exts: frozenset[str] = TEXT_EXTS
             for fn in sorted(filenames):
                 p = Path(dirpath) / fn
                 ext = p.suffix.lower()
-                if ext not in exts or p.is_symlink():
+                if ext not in exts or p.is_symlink() or _sensitive_path(p, root):
                     continue
                 try:
                     size = p.stat().st_size
@@ -92,17 +129,43 @@ def iter_documents(roots: Iterable[str | Path], exts: frozenset[str] = TEXT_EXTS
                 if sha in seen:
                     continue
                 seen.add(sha)
-                yield Document(repo, p.relative_to(root).as_posix(), sha, text)
+                yield Document(repo, p.relative_to(root).as_posix(), sha, text, language_for_path(p))
+
+
+def _format_sft_record(r: dict) -> str:
+    """Render any kgirl SFT JSONL row (diff, chat, or jev/smith role) into chat-tagged text."""
+    if isinstance(r.get("messages"), list):
+        parts: list[str] = []
+        if r.get("system"):
+            parts.append(f"<|system|>{r['system']}")
+        for m in r["messages"]:
+            if not isinstance(m, dict):
+                continue
+            role = str(m.get("role", "user")).strip().lower()
+            content = str(m.get("content", ""))
+            tag = "<|assistant|>" if role == "assistant" else "<|system|>" if role == "system" else "<|user|>"
+            parts.append(f"{tag}{content}")
+        return "\n".join(parts)
+    if "prompt" in r and "completion" in r:
+        parts = []
+        if r.get("system"):
+            parts.append(f"<|system|>{r['system']}")
+        parts.append(f"<|user|>{r['prompt']}")
+        parts.append(f"<|assistant|>{r['completion']}")
+        return "\n".join(parts)
+    ctx = f"\nFiles: {r['context']}" if r.get("context") else ""
+    return f"<|user|>{r.get('instruction', '')}{ctx}\n<|assistant|>{r.get('output', '')}"
 
 
 def iter_sft(path: str | Path) -> Iterator[Document]:
-    """Chat-formatted documents from `soup export-sft` JSONL (instruction, context, output)."""
+    """Chat-formatted documents from diff (`soup export-sft`), chat (`evolve`), or role (`jev`/`smith`) JSONL."""
     for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines()):
         if not line.strip():
             continue
         r = json.loads(line)
-        ctx = f"\nFiles: {r['context']}" if r.get("context") else ""
-        text = f"<|user|>{r['instruction']}{ctx}\n<|assistant|>{r['output']}"
+        text = _format_sft_record(r)
+        if not text.strip():
+            continue
         yield Document("soup", f"sft/{i}", hashlib.sha1(text.encode("utf-8")).hexdigest(), text)
 
 
@@ -130,21 +193,30 @@ def build(roots: Iterable[str | Path], tokenizer: Tokenizer, out_dir: str | Path
     tokens = {"train": 0, "val": 0}
     nbytes = {"train": 0, "val": 0}
     ndocs = {"train": 0, "val": 0}
+    languages: dict[str, dict[str, int]] = {}
     with open(out / "manifest.jsonl.tmp", "w", encoding="utf-8") as man:
         for d, s in zip(docs, splits):
             text = d.framed()
             ids = np.asarray(tokenizer.encode(text), dtype=dtype)
             files[s].write(ids.tobytes())
-            tokens[s] += len(ids)
-            nbytes[s] += len(text.encode("utf-8"))
+            token_count = int(len(ids))
+            byte_count = len(text.encode("utf-8"))
+            tokens[s] += token_count
+            nbytes[s] += byte_count
             ndocs[s] += 1
-            man.write(json.dumps({"repo": d.repo, "path": d.path, "sha": d.sha, "split": s, "tokens": int(len(ids))}) + "\n")
+            lang_stats = languages.setdefault(d.language, {"docs": 0, "bytes": 0, "tokens": 0})
+            lang_stats["docs"] += 1
+            lang_stats["bytes"] += byte_count
+            lang_stats["tokens"] += token_count
+            man.write(json.dumps({"repo": d.repo, "path": d.path, "sha": d.sha, "language": d.language,
+                                  "split": s, "tokens": token_count}) + "\n")
     for s, f in files.items():
         f.close()
         os.replace(out / f"{s}.bin.tmp", out / f"{s}.bin")
     os.replace(out / "manifest.jsonl.tmp", out / "manifest.jsonl")
     meta = {"version": 1, "tokenizer_sha": tokenizer.sha, "vocab_size": tokenizer.vocab_size,
             "dtype": np.dtype(dtype).name, "tokens": tokens, "bytes": nbytes, "docs": ndocs,
+            "languages": dict(sorted(languages.items())),
             "roots": [str(Path(r).resolve()) for r in roots], "sft": str(sft) if sft else None,
             "val_permille": val_permille}
     tmp = out / "meta.json.tmp"

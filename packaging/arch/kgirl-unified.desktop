@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=kgirl Unified
+Comment=Single launcher, status dashboard, and offline presentation portal for the kgirl ecosystem
+Exec=kgirl-unified portal
+Icon=kgirl-unified
+Terminal=false
+Categories=Development;Science;Utility;
+Keywords=kgirl;ai;local;assistant;console;studio;

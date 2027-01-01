@@ -1,7 +1,16 @@
 """Metabolism: the harness run as an organism under the Algorithmic Life Equation (kgirl.life).
 
-Every user verb (`ask`, `task`) is one step of the life map. The Hermes bus is the organism's sensorium. A
-subscriber on `*` accumulates what the verb cost, and the episode closes on `assistant.answer` or `swarm.end`:
+Every user verb (`ask`, `task`, and each Mind turn: chat, build, write, helix) is one step of the life map. The
+Hermes bus is the organism's sensorium (the Bus, not Console's hub, which CLI and MCP runs do not have). A
+subscriber on `*` accumulates what the verb cost. Episodes are keyed by `correlation_id`, so verbs that overlap
+(a build running while a chat answers) are separate steps, never one blended one:
+
+    opens   `assistant.ask`, `assistant.task`, or `mind.chat.start` (kind chat|build|write|helix|ask|task)
+    counts  tokens from `llm.complete.reply` and `llm.stream.end`; `jev.done` agent outcomes
+    closes  `assistant.answer` / `swarm.end`; an episode opened by `mind.chat.start` closes only on its own
+            `mind.chat.end`, because the Assistant calls nested inside it must not end it early
+    skips   zero-token `backend="atlas"` lookups: they cost nothing, and a step for them would only add
+            the episode's inflow E_t = 1 to the reserve F with no work charged against it
 
     I_t  = (success, latency, cost, errors)        success ∈ {0, 1}; latency = log(1+s)/log(1+600);
                                                     cost = tokens / budget, capped at 2, halved; errors = failed
@@ -54,6 +63,8 @@ SCHEMA = 1
 CHANNELS = ("success", "latency", "cost", "errors")
 MAX_SIZES = 8
 HISTORY = 256
+MAX_OPEN = 64            # open episodes kept; an abandoned one (a crashed verb) is dropped oldest-first
+EPISODE_TTL = 3600.0     # seconds after which an episode that never closed is forgotten
 
 PARAMS = LifeParams(
     eta_in=1.0, w0=0.01, wA=0.0, wM=0.0, wu=0.0, w_ext=1.0, delta0=0.01, deltaF=0.05, delta_eps=0.1,
@@ -96,6 +107,8 @@ class _Episode:
     calls: int = 0
     errors: int = 0
     agents: int = 0
+    owner: str = "assistant"      # "mind" episodes close only on mind.chat.end
+    atlas_lookups: int = 0        # zero-token atlas answers seen in this episode
 
 
 class Metabolism:
@@ -109,7 +122,7 @@ class Metabolism:
         self.max_swarm = max(1, min(MAX_SIZES, int(_env_float("KGIRL_LIFE_MAX_SWARM", 6))))
         self.v_scale = 0.05
         self._lock = threading.RLock()
-        self._ep: _Episode | None = None
+        self._eps: dict[str, _Episode] = {}       # open episodes by correlation id
         self._pending_reset = False
         self.recovered: str | None = None
         self.state = LifeState.initial(len(CHANNELS), self.p, F=5.0, O=0.6, R=0.5)
@@ -149,18 +162,21 @@ class Metabolism:
     def save(self) -> None:
         if not self.path:
             return
+        # The lock is held from the snapshot to the rename: two saves racing (a bus episode closing while a verb
+        # saves) could otherwise rename in the opposite order to their snapshots and leave the OLDER state on disk.
+        # It is re-entrant, and the file is small, so subscribers wait a few milliseconds at most.
         with self._lock:
             payload = {"schema": SCHEMA, "saved": time.time(), "channels": CHANNELS, "state": self.state.to_dict(),
                        "stats": self.stats, "history": self.history[-HISTORY:]}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".life-", dir=str(self.path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, separators=(",", ":"))
-            os.replace(tmp, self.path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".life-", dir=str(self.path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump(payload, fh, separators=(",", ":"))
+                os.replace(tmp, self.path)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
 
     # ------------------------------------------------------------------ sensing (Hermes subscriber)
 
@@ -169,26 +185,59 @@ class Metabolism:
 
     def on_envelope(self, env) -> None:
         topic, pay = env.topic, env.payload if isinstance(env.payload, dict) else {}
+        key = env.correlation_id or env.id
         with self._lock:
-            if topic in ("assistant.ask", "assistant.task"):
-                self._ep = _Episode(topic.split(".")[1], time.time())
-            ep = self._ep
+            if topic in ("assistant.ask", "assistant.task", "mind.chat.start"):
+                self._open(key, topic, pay)
+                return
+            ep = self._eps.get(key)
+            if ep is None and not env.correlation_id and len(self._eps) == 1:
+                # an event published without a parent (older publishers): it belongs to the one open episode
+                key, ep = next(iter(self._eps.items()))
             if ep is None:
                 return
             if topic == "llm.complete":
                 ep.calls += 1
-            elif topic == "llm.complete.reply":
-                ep.tokens += int(pay.get("input_tokens") or 0) + int(pay.get("output_tokens") or 0)
+            elif topic in ("llm.complete.reply", "llm.stream.end"):
+                tokens = int(pay.get("input_tokens") or 0) + int(pay.get("output_tokens") or 0)
+                if tokens == 0 and pay.get("backend") == "atlas":
+                    ep.atlas_lookups += 1               # a lookup, not a model call: nothing was spent
+                    return
+                ep.tokens += tokens
+                if topic == "llm.stream.end":           # a stream has no `llm.complete` request to count
+                    ep.calls += 1
             elif topic == "llm.complete.error":
                 ep.errors += 1
             elif topic == "jev.done":
                 ep.jev_tokens += int(pay.get("tokens") or 0)
                 ep.agents += 1
                 self._agent(pay)
+            elif topic == "mind.chat.end":
+                self._close(key, 1.0 if pay.get("ok", True) else 0.0, elapsed=pay.get("elapsed"))
+            elif ep.owner == "mind":
+                return                                  # nested verbs inside a Mind turn never end it
             elif topic == "assistant.answer":
-                self._close(1.0 if pay.get("backend") not in (None, "extractive") else 0.0)
+                if pay.get("backend") == "atlas" and not ep.tokens:
+                    self._eps.pop(key, None)            # a free atlas lookup: no life step at all
+                    return
+                self._close(key, 1.0 if pay.get("backend") not in (None, "extractive") else 0.0)
             elif topic == "swarm.end":
-                self._close(1.0 if pay.get("winner") else 0.0)
+                self._close(key, 1.0 if pay.get("winner") else 0.0)
+
+    def _open(self, key: str, topic: str, pay: dict) -> None:
+        t = time.time()
+        for k in [k for k, e in self._eps.items() if t - e.t0 > EPISODE_TTL]:
+            del self._eps[k]
+        while len(self._eps) >= MAX_OPEN:
+            del self._eps[next(iter(self._eps))]
+        mind = topic == "mind.chat.start"
+        kind = str(pay.get("kind") or "chat") if mind else topic.split(".")[1]
+        cur = self._eps.get(key)
+        if cur is not None:
+            if mind and cur.owner != "mind":            # the Mind turn wraps the verb that was already open
+                cur.owner, cur.kind = "mind", kind
+            return                                      # the same correlation: one episode, not two
+        self._eps[key] = _Episode(kind, t, owner="mind" if mind else "assistant")
 
     def _agent(self, pay: dict) -> None:
         if pay.get("outcome") == "cancelled":                 # censored: it neither won nor lost
@@ -200,13 +249,19 @@ class Metabolism:
             prev = st.get("agent_seconds")
             st["agent_seconds"] = float(pay["elapsed"]) if prev is None else 0.7 * prev + 0.3 * float(pay["elapsed"])
 
-    def _close(self, success: float) -> None:
-        ep, self._ep = self._ep, None
+    def _close(self, key: str, success: float, elapsed=None) -> None:
+        ep = self._eps.pop(key, None)
         if ep is None:
             return
         tokens = ep.tokens or ep.jev_tokens
+        if not tokens and ep.atlas_lookups and not ep.calls:
+            return                                      # only free atlas lookups happened: not a life step
         work = tokens / self.budget
-        latency = min(1.0, math.log1p(max(0.0, time.time() - ep.t0)) / math.log1p(600.0))
+        try:
+            secs = float(elapsed) if elapsed is not None else time.time() - ep.t0
+        except (TypeError, ValueError):
+            secs = time.time() - ep.t0
+        latency = min(1.0, math.log1p(max(0.0, secs)) / math.log1p(600.0))
         obs = (success, latency, min(2.0, work) / 2.0, ep.errors / max(1, ep.calls))
         if ep.kind == "task":
             st = self.stats

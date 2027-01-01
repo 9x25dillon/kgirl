@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PYTHONPATH="/usr/lib/kgirl-unified${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m kgirl.unified "$@"

@@ -127,6 +127,35 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("info", help="config, size and training state of a checkpoint")
     p.add_argument("--ckpt", required=True)
+
+    p = sub.add_parser("session-evolve", help="end-of-session database rebuild, distillation, morphing & quantization")
+    p.add_argument("--state-dir", default="runs/tauls/lifecycle")
+    p.add_argument("--roots", nargs="*", default=[])
+    p.add_argument("--sft", nargs="*", default=[], help="extra SFT JSONL files")
+    p.add_argument("--preset", default="small")
+    p.add_argument("--vocab", type=int, default=8192)
+    p.add_argument("--device", default="auto")
+    p.add_argument("--morph-action", default="auto",
+                   choices=("auto", "grow_width", "grow_depth", "shrink_width", "shrink_depth", "shrink_ranks", "hold"))
+    p.add_argument("--no-morph", action="store_true")
+    p.add_argument("--no-quant", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--set", nargs="*", default=[], help="SessionEvolveConfig overrides")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("quantize", help="distribution-aware quantization and MatrixDB weight bank snapshot")
+    p.add_argument("--ckpt", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--bank", help="optional MatrixDB path (e.g. weights.db)")
+    p.add_argument("--no-int4", action="store_true")
+    p.add_argument("--json", action="store_true")
+
+    p = sub.add_parser("morph", help="diagnose or scale model capacity (grow/shrink width, depth, or ranks)")
+    p.add_argument("--ckpt", required=True)
+    p.add_argument("--out", help="output checkpoint path (required for non-diagnose actions)")
+    p.add_argument("--action", default="diagnose",
+                   choices=("diagnose", "grow_width", "grow_depth", "shrink_width", "shrink_depth", "shrink_ranks"))
+    p.add_argument("--json", action="store_true")
     return ap
 
 
@@ -174,10 +203,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "generate":
         from . import chaos
         from .tokenizer import Tokenizer
-        from .train import load_model, resolve_device
+        from .train import resolve_device
+        from .weight_bank import load_packed
         tok = Tokenizer.load(args.tokenizer)
-        model, ck = load_model(args.ckpt, resolve_device(args.device))
-        if ck["tokenizer_sha"] != tok.sha:
+        model, ck = load_packed(args.ckpt, resolve_device(args.device))
+        tok_sha = ck.get("tokenizer_sha") or ck.get("meta", {}).get("tokenizer_sha")
+        if tok_sha and tok_sha != tok.sha:
             raise SystemExit("checkpoint and tokenizer differ")
         ids = tok.encode(args.prompt) or [tok.eot]
         sampler = chaos.Sampler(args.seed, chaos.stream_id("generate"))
@@ -185,7 +216,8 @@ def main(argv: list[str] | None = None) -> int:
             from .holo import HoloMemory
             from .improve import generate_with_memory
             mem = HoloMemory.load(Path(args.memory) / "memory.npz")
-            g = json.loads((Path(args.memory) / "memory.json").read_text())["score"]["gate"]
+            raw_mem = json.loads((Path(args.memory) / "memory.json").read_text())
+            g = raw_mem.get("gate") or raw_mem["score"]["gate"]
             out = generate_with_memory(model, mem, g, ids, args.max_new, args.temperature, args.top_k,
                                        args.top_p, {tok.eot}, sampler)
         else:
@@ -227,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "stability":
         import torch
         from .julia_bridge import DEFAULT_URL, JuliaBridge, summarize, weight_report
-        ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
+        ck = torch.load(args.ckpt, map_location="cpu", weights_only=True)
         bridge = None if args.local else JuliaBridge(args.julia or DEFAULT_URL)
         rows = weight_report(ck["model"], bridge)
         if args.json:
@@ -240,9 +272,80 @@ def main(argv: list[str] | None = None) -> int:
                       f"{r['stability_class']:>9} {r['condition']:9.1f} {r['stable_rank']:7.1f} {r['kfp_fluctuation']:9.2e}")
     elif args.cmd == "info":
         import torch
-        ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
-        n = sum(t.numel() for t in ck["model"].values())
-        print(json.dumps({"step": ck["step"], "best_val": ck.get("best_val"), "params": n,
-                          "tokenizer_sha": ck["tokenizer_sha"], "model": ck["model_config"],
-                          "train": ck["train_config"]}, indent=2))
+        ck = torch.load(args.ckpt, map_location="cpu", weights_only=True)
+        if "matrix_layers" in ck:
+            print(json.dumps({
+                "format": ck.get("format"),
+                "matrix_layers": len(ck["matrix_layers"]),
+                "model": ck["model_config"],
+                "meta": ck.get("meta", {}),
+            }, indent=2, default=str))
+        else:
+            n = sum(t.numel() for t in ck["model"].values())
+            print(json.dumps({"step": ck["step"], "best_val": ck.get("best_val"), "params": n,
+                              "tokenizer_sha": ck["tokenizer_sha"], "model": ck["model_config"],
+                              "train": ck["train_config"]}, indent=2))
+    elif args.cmd == "session-evolve":
+        from .session_evolve import SessionEvolveConfig, run_session_evolve
+        d = {
+            "state_dir": args.state_dir,
+            "roots": list(args.roots),
+            "sft_paths": list(args.sft),
+            "preset": args.preset,
+            "vocab_size": args.vocab,
+            "device": args.device,
+            "morph_action": args.morph_action,
+            "morph_enabled": not args.no_morph,
+            "quant_enabled": not args.no_quant,
+            "dry_run": args.dry_run,
+        }
+        d.update(_set_pairs(args.set))
+        rep = run_session_evolve(SessionEvolveConfig.from_dict(d), log=(lambda *a: None) if args.json else print)
+        print(json.dumps(rep.to_dict(), indent=2, default=float) if args.json else rep.render())
+    elif args.cmd == "quantize":
+        from .weight_bank import QuantPolicy, WeightBank, load_packed, quantize_model, save_packed
+        model, ck = load_packed(args.ckpt, "cpu")
+        qpol = QuantPolicy(allow_int4=not args.no_int4)
+        bank = WeightBank(args.bank) if args.bank else None
+        try:
+            qmodel, rep = quantize_model(model, qpol, bank=bank, label="cli")
+            save_packed(args.out, qmodel, meta={
+                "tokenizer_sha": ck.get("tokenizer_sha") or ck.get("meta", {}).get("tokenizer_sha"),
+                "quant": rep,
+            })
+        finally:
+            if bank is not None:
+                bank.close()
+        print(json.dumps(rep, indent=2, default=float) if args.json else
+              f"wrote {args.out}: ratio={rep['compression_ratio']:.2f}x modes={rep['mode_counts']} rel_err={rep['mean_rel_error']:.4f}")
+    elif args.cmd == "morph":
+        import torch
+        from .morph import diagnose_capacity, grow_depth, grow_width, shrink_depth, shrink_ranks, shrink_width
+        from .weight_bank import dequantize_model, load_packed
+        model, ck = load_packed(args.ckpt, "cpu")
+        model = dequantize_model(model)
+        if args.action == "diagnose":
+            rep = diagnose_capacity(model)
+            print(json.dumps(rep, indent=2, default=float))
+        else:
+            if not args.out:
+                raise SystemExit("--out is required for morph actions other than diagnose")
+            fn = {
+                "grow_width": grow_width,
+                "grow_depth": grow_depth,
+                "shrink_width": shrink_width,
+                "shrink_depth": shrink_depth,
+                "shrink_ranks": shrink_ranks,
+            }[args.action]
+            new_model, rep = fn(model)
+            out_p = Path(args.out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            torch.save({
+                "model": new_model.state_dict(),
+                "model_config": new_model.cfg.to_dict(),
+                "tokenizer_sha": ck.get("tokenizer_sha") or ck.get("meta", {}).get("tokenizer_sha"),
+                "step": ck.get("step", 0),
+                "train_config": ck.get("train_config", {}),
+            }, out_p)
+            print(json.dumps(rep, indent=2, default=float))
     return 0

@@ -61,7 +61,7 @@ def resolve_source(spec: str, cache_dir: Path | None = None, refresh: bool = Fal
 def _git(args: list[str], timeout: int) -> str:
     # The index only reads source text, so LFS pointers are enough and a broken LFS server can't fail a checkout.
     env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"}
-    out = subprocess.run(["git", *args], capture_output=True, text=True, timeout=timeout, env=env)
+    out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args], capture_output=True, text=True, timeout=timeout, env=env)
     if out.returncode != 0:
         raise RuntimeError(f"git {' '.join(args[:3])} failed: {out.stderr.strip()[:300]}")
     return out.stdout

@@ -31,6 +31,7 @@ class ActionResult:
     note: str
     terminal: bool = False
     success_claimed: bool = False
+    surprise: bool = False  # an applied action produced verifier evidence against the intuition
 
 
 class Environment(Protocol):
