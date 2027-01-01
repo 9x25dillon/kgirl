@@ -203,7 +203,9 @@ class IntuitivePlan:
             lines.append("  symbols    :")
             for s in self.live_symbols[:6]:
                 tag = "live-disk" if s.get("live") else "indexed"
-                lines.append(f"    • {s['path']}:{s['line']} [{s['kind']}, {tag}] {s['qualname']}")
+                lines.append(
+                    f"    • {s['path']}:{s['line']} [{s['kind']}, {tag}] {s['qualname']}"
+                )
         if self.blast_summary and self.blast_summary.get("dependents", 0) > 0:
             bs = self.blast_summary
             lines.append(
@@ -213,7 +215,9 @@ class IntuitivePlan:
         if self.recalled_habits:
             lines.append("  memory     :")
             for h in self.recalled_habits[:5]:
-                lines.append(f"    • ({h['kind']}#{h['id']} u={h['utility']:.2f}) {inline(h['text'], 110)}")
+                lines.append(
+                    f"    • ({h['kind']}#{h['id']} u={h['utility']:.2f}) {inline(h['text'], 110)}"
+                )
         if self.memory_coherence:
             mc = self.memory_coherence
             gate_lbl = "ACCEPT" if mc.get("accept") else "FLAG"
@@ -262,8 +266,15 @@ class SelfLearningReport:
         }
 
     def render(self) -> str:
-        head = "Nexus Self-Learning Cycle (DRY RUN — no state mutated)" if self.dry_run else "Nexus Self-Learning Cycle"
-        lines = [head, f"  unreviewed manual-source leakage: {self.unreviewed_leakage} (must be 0)"]
+        head = (
+            "Nexus Self-Learning Cycle (DRY RUN — no state mutated)"
+            if self.dry_run
+            else "Nexus Self-Learning Cycle"
+        )
+        lines = [
+            head,
+            f"  unreviewed manual-source leakage: {self.unreviewed_leakage} (must be 0)",
+        ]
         for g in self.gates:
             lines.append(f"  [{g.tier.upper():<7}] {g.verdict:<11} {g.summary}")
         if self.recommended_next:
@@ -279,7 +290,9 @@ class Nexus:
     def __init__(self, assistant, *, tauls_dir: str | Path | None = None):
         self.a = assistant
         self.home = Path(assistant.home)
-        self.tauls_dir = Path(tauls_dir).expanduser() if tauls_dir else Path("runs/tauls/lifecycle")
+        self.tauls_dir = (
+            Path(tauls_dir).expanduser() if tauls_dir else Path("runs/tauls/lifecycle")
+        )
 
     # ------------------------------------------------------------------ 1. Trajectory Continuity
     def inspect_trajectories(self) -> TrajectorySummary:
@@ -295,7 +308,9 @@ class Nexus:
         )
         skills_active = len(soup.all(status="active", kind="skill"))
         skills_staged = len(soup.all(status="staged", kind="skill"))
-        ledger_n = int(soup.db.execute("SELECT COUNT(*) AS n FROM ledger").fetchone()["n"])
+        ledger_n = int(
+            soup.db.execute("SELECT COUNT(*) AS n FROM ledger").fetchone()["n"]
+        )
 
         conv_total = unreflected = approved_sft = 0
         conv_db = self.home / "conversations.db"
@@ -308,7 +323,9 @@ class Nexus:
                 convs = store.list(limit=10000)
                 conv_total = len(convs)
                 unreflected = sum(
-                    1 for c in convs if store.turns(c.id, since_id=c.reflected_turn, roles=("user",))
+                    1
+                    for c in convs
+                    if store.turns(c.id, since_id=c.reflected_turn, roles=("user",))
                 )
                 approved_sft = sum(1 for _ in iter_chat_sft(store))
             finally:
@@ -319,22 +336,34 @@ class Nexus:
         if journal_path.is_file():
             js = JournalStore(journal_path)
             try:
-                active_edits = sum(1 for c in js.recent_changes(limit=10000) if c.undone_at is None)
+                active_edits = sum(
+                    1 for c in js.recent_changes(limit=10000) if c.undone_at is None
+                )
                 staged_patches = len(js.pending_patches(limit=1000))
             finally:
                 js.close()
 
-        metab = self.a.metabolism.vitals() if getattr(self.a, "metabolism", None) is not None else None
+        metab = (
+            self.a.metabolism.vitals()
+            if getattr(self.a, "metabolism", None) is not None
+            else None
+        )
 
         tauls_info: dict[str, Any] | None = None
         if self.tauls_dir.exists():
             active_link = self.tauls_dir / "active"
             gens_dir = self.tauls_dir / "generations"
-            gens = sorted(p.name for p in gens_dir.iterdir() if p.is_dir()) if gens_dir.is_dir() else []
+            gens = (
+                sorted(p.name for p in gens_dir.iterdir() if p.is_dir())
+                if gens_dir.is_dir()
+                else []
+            )
             target = None
             if active_link.is_symlink() or active_link.exists():
                 try:
-                    target = str(active_link.resolve().relative_to(self.tauls_dir.resolve()))
+                    target = str(
+                        active_link.resolve().relative_to(self.tauls_dir.resolve())
+                    )
                 except ValueError:
                     target = str(active_link.resolve())
             tauls_info = {
@@ -363,7 +392,9 @@ class Nexus:
             tauls_lifecycle=tauls_info,
         )
 
-    def checkpoint_trajectories(self, out_dir: str | Path | None = None) -> dict[str, Any]:
+    def checkpoint_trajectories(
+        self, out_dir: str | Path | None = None
+    ) -> dict[str, Any]:
         """Create an atomic, online-SQLite-safe backup snapshot of local trajectory stores."""
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         dest = (
@@ -387,17 +418,21 @@ class Nexus:
             if src.is_file():
                 target = dest / rel
                 _sqlite_backup(src, target)
-                copied[rel] = {"bytes": target.stat().st_size, "sha256": _sha256_file(target)}
+                copied[rel] = {
+                    "bytes": target.stat().st_size,
+                    "sha256": _sha256_file(target),
+                }
 
-        json_targets = (
-            ("life.json", self.home / "life.json"),
-        )
+        json_targets = (("life.json", self.home / "life.json"),)
         for rel, src in json_targets:
             if src.is_file():
                 target = dest / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, target)
-                copied[rel] = {"bytes": target.stat().st_size, "sha256": _sha256_file(target)}
+                copied[rel] = {
+                    "bytes": target.stat().st_size,
+                    "sha256": _sha256_file(target),
+                }
 
         manifest = {
             "created_at": now(),
@@ -407,7 +442,10 @@ class Nexus:
             "summary": self.inspect_trajectories().to_dict(),
         }
         manifest_path = dest / "manifest.json"
-        manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False, default=str) + "\n",
+            encoding="utf-8",
+        )
         return manifest
 
     # ------------------------------------------------------------------ 2. Intuitive Reasoning
@@ -429,7 +467,9 @@ class Nexus:
                 if Path(r["root"]).resolve() == ws_resolved:
                     scope = r["name"]
                     break
-            if scope is None and any(r["name"] == "kgirl" for r in self.a.atlas.repos()):
+            if scope is None and any(
+                r["name"] == "kgirl" for r in self.a.atlas.repos()
+            ):
                 if (ws_resolved / "src" / "kgirl").is_dir():
                     scope = "kgirl"
 
@@ -443,7 +483,9 @@ class Nexus:
                 continue
             conf_r = min(0.99, sim * (1.0 - 0.5 ** (r.support + 1)) * (0.5 + r.utility))
             scored_routines.append((conf_r, sim, r))
-        scored_routines.sort(key=lambda item: (-item[0], -item[1], -(item[2].fragment_id or 0)))
+        scored_routines.sort(
+            key=lambda item: (-item[0], -item[1], -(item[2].fragment_id or 0))
+        )
 
         best_sim = max((sim for _, sim, _ in scored_routines), default=0.0)
         # Combine confidence across prefix-compatible routines exceeding min_similarity
@@ -469,7 +511,9 @@ class Nexus:
                 "confidence": round(conf_r, 3),
                 "support": r.support,
                 "utility": round(r.utility, 3),
-                "shape": " -> ".join(f"{s.op}({s.key})" if s.key else s.op for s in r.steps),
+                "shape": " -> ".join(
+                    f"{s.op}({s.key})" if s.key else s.op for s in r.steps
+                ),
             }
             for conf_r, sim, r in scored_routines[:5]
         ]
@@ -508,7 +552,9 @@ class Nexus:
                             }
                         )
         if not live_syms and cand_tokens:
-            for h in self.a.atlas.search(" ".join(cand_tokens[:4]), limit=6, repo=scope):
+            for h in self.a.atlas.search(
+                " ".join(cand_tokens[:4]), limit=6, repo=scope
+            ):
                 live_syms.append(
                     {
                         "path": h.path,
@@ -520,7 +566,11 @@ class Nexus:
                 )
 
         blast_info: dict[str, Any] | None = None
-        blast_target = live_syms[0]["path"] if live_syms else (cand_tokens[0] if cand_tokens else None)
+        blast_target = (
+            live_syms[0]["path"]
+            if live_syms
+            else (cand_tokens[0] if cand_tokens else None)
+        )
         if blast_target:
             try:
                 rep = blast_radius(self.a.atlas, blast_target, max_depth=2)
@@ -550,28 +600,44 @@ class Nexus:
         else:
             rec_cmd = f"kgirl agent code {q_goal}{ws_flag}"
 
-        notes: list[str] = ["Confidence is a replay heuristic, not a measured probability of success."]
+        notes: list[str] = [
+            "Confidence is a replay heuristic, not a measured probability of success."
+        ]
         if len(action_votes) > 1:
-            notes.append("Matching routines disagree on the next action; confidence is discounted for that conflict.")
+            notes.append(
+                "Matching routines disagree on the next action; confidence is discounted for that conflict."
+            )
         if blast_info and blast_info["dependents"] >= 10:
             notes.append(
                 f"high blast radius ({blast_info['dependents']} dependents): stage first (`--stage` / `apply=false`) and read the unified diff."
             )
         if any(h["kind"] == "antipattern" for h in recalled_list):
-            notes.append("recalled antipatterns apply to this goal — check memory lines above before editing.")
+            notes.append(
+                "recalled antipatterns apply to this goal — check memory lines above before editing."
+            )
 
         mem_coherence: dict[str, Any] | None = None
         if len(recalled_list) >= 2:
             try:
                 import numpy as np
-                from ..efl.coherence import coherence_gate, kuramoto_coherence, spectral_coherence
+                from ..efl.coherence import (
+                    coherence_gate,
+                    kuramoto_coherence,
+                    spectral_coherence,
+                )
 
                 vec_map = self.a.soup.vectors([h["id"] for h in recalled_list])
                 if len(vec_map) >= 2:
                     mat = np.asarray(list(vec_map.values()), dtype=np.float64)
                     kc = float(kuramoto_coherence(mat, sign_aware=True))
                     sc = float(spectral_coherence(mat))
-                    gate = coherence_gate(mat, boundary_energy=0.0, tau_hi=0.50, e_safe=0.30, sign_aware=True)
+                    gate = coherence_gate(
+                        mat,
+                        boundary_energy=0.0,
+                        tau_hi=0.50,
+                        e_safe=0.30,
+                        sign_aware=True,
+                    )
                     mem_coherence = {
                         "n_vectors": len(vec_map),
                         "kuramoto": round(kc, 4),
@@ -591,7 +657,8 @@ class Nexus:
             from ..efl.trajectories import DEAD_ENDS, query_trajectories
 
             goal_words = {
-                w.lower() for w in _IDENT.findall(goal or "")
+                w.lower()
+                for w in _IDENT.findall(goal or "")
                 if len(w) >= 3 and w.lower() not in _STOP_WORDS
             }
             if goal_words:
@@ -607,7 +674,8 @@ class Nexus:
                     )
                 for de in DEAD_ENDS:
                     de_words = {
-                        w.lower() for w in _IDENT.findall(de)
+                        w.lower()
+                        for w in _IDENT.findall(de)
                         if len(w) >= 4 and w.lower() not in _STOP_WORDS
                     }
                     if len(goal_words & de_words) >= 2:
@@ -616,7 +684,9 @@ class Nexus:
             research_hits = []
             dead_end_hits = []
         if dead_end_hits:
-            notes.append("goal overlaps documented dead end(s) — review before retrying without new evidence.")
+            notes.append(
+                "goal overlaps documented dead end(s) — review before retrying without new evidence."
+            )
 
         return IntuitivePlan(
             goal=goal,
@@ -678,7 +748,15 @@ class Nexus:
                         c_path: (rec_before, rec_after)
                         for c_path, (rec_before, rec_after) in changes_by_path(
                             [
-                                type("C", (), {"path": c.rel_path, "before": c.before_text, "after": c.after_text})()
+                                type(
+                                    "C",
+                                    (),
+                                    {
+                                        "path": c.rel_path,
+                                        "before": c.before_text,
+                                        "after": c.after_text,
+                                    },
+                                )()
                                 for c in ordered
                             ]
                         ).items()
@@ -691,7 +769,9 @@ class Nexus:
 
         credited_count = 0
         if credit_ids and credit_win is not None:
-            valid_ids = [int(fid) for fid in credit_ids if soup.get(int(fid)) is not None]
+            valid_ids = [
+                int(fid) for fid in credit_ids if soup.get(int(fid)) is not None
+            ]
             if valid_ids and not dry_run:
                 # Refuse to reinforce positive credit while workspace diffs carry unreviewed cheat flags
                 if credit_win and flagged_edits:
@@ -718,7 +798,11 @@ class Nexus:
                 imp_verdict = "PREVIEW" if dry_run else "KEPT"
                 imp_summary = (
                     f"audited {audited_workspaces} workspace(s) cleanly (0 risk flags)"
-                    + (f"; credited {credited_count} fragment(s)" if credited_count else "")
+                    + (
+                        f"; credited {credited_count} fragment(s)"
+                        if credited_count
+                        else ""
+                    )
                 )
             report.gates.append(
                 GateResult(
@@ -737,15 +821,23 @@ class Nexus:
         # ---- Gate 1: ENHANCE (Memory, Habits, and Forged Skills) ----
         active_before = soup.all(status="active")
         mean_u_before = (
-            sum(f.utility for f in active_before) / len(active_before) if active_before else 0.5
+            sum(f.utility for f in active_before) / len(active_before)
+            if active_before
+            else 0.5
         )
         staged_manual_before = {
-            f.id for f in soup.all(status="staged") if f.source in curator.policy.manual_sources
+            f.id
+            for f in soup.all(status="staged")
+            if f.source in curator.policy.manual_sources
         }
 
         conv_db = self.home / "conversations.db"
         from .mind.conversations import ConversationStore
-        from .mind.evolve import evolve as run_mind_evolve, export_chat_sft, preview as preview_mind_evolve
+        from .mind.evolve import (
+            evolve as run_mind_evolve,
+            export_chat_sft,
+            preview as preview_mind_evolve,
+        )
 
         if dry_run:
             store = ConversationStore(conv_db)
@@ -777,16 +869,31 @@ class Nexus:
                 try:
                     from .mind import Mind
 
-                    mind = Mind(self.a)
-                    ev_rep = run_mind_evolve(mind._llm_text, soup, curator, store, dataset=dataset, forge_skills=True)
+                    mind = Mind(self.a, store=store)
+                    ev_rep = run_mind_evolve(
+                        mind._llm_text,
+                        soup,
+                        curator,
+                        store,
+                        dataset=dataset,
+                        forge_skills=True,
+                    )
                 finally:
                     store.close()
-                promoted, retired, expired = ev_rep.promoted, ev_rep.retired, ev_rep.expired
+                promoted, retired, expired = (
+                    ev_rep.promoted,
+                    ev_rep.retired,
+                    ev_rep.expired,
+                )
                 forged_names = ev_rep.skills
                 dataset_info = ev_rep.dataset
             else:
                 cur_rep = curator.step()
-                promoted, retired, expired = cur_rep.promoted, cur_rep.retired, cur_rep.expired
+                promoted, retired, expired = (
+                    cur_rep.promoted,
+                    cur_rep.retired,
+                    cur_rep.expired,
+                )
                 forged_names = [s.name for s in forge(soup, MIN_SUPPORT, MIN_UTILITY)]
                 dataset_info = None
                 if dataset:
@@ -802,7 +909,9 @@ class Nexus:
             leaked = sorted(staged_manual_before & active_after_ids)
             report.unreviewed_leakage = len(leaked)
             mean_u_after = (
-                sum(f.utility for f in active_after) / len(active_after) if active_after else mean_u_before
+                sum(f.utility for f in active_after) / len(active_after)
+                if active_after
+                else mean_u_before
             )
 
             if leaked or (active_before and mean_u_after < mean_u_before - 0.05):
@@ -813,7 +922,11 @@ class Nexus:
                         verdict="ROLLED_BACK",
                         summary=(
                             f"rolled back {rolled} transition(s): "
-                            + (f"manual-source leakage={len(leaked)}" if leaked else f"utility dropped {mean_u_before:.3f}->{mean_u_after:.3f}")
+                            + (
+                                f"manual-source leakage={len(leaked)}"
+                                if leaked
+                                else f"utility dropped {mean_u_before:.3f}->{mean_u_after:.3f}"
+                            )
                         ),
                         metrics={
                             "rolled_back": rolled,
@@ -824,7 +937,11 @@ class Nexus:
                     )
                 )
             else:
-                enh_verdict = "KEPT" if (promoted or retired or expired or forged_names or dataset_info) else "HELD"
+                enh_verdict = (
+                    "KEPT"
+                    if (promoted or retired or expired or forged_names or dataset_info)
+                    else "HELD"
+                )
                 report.gates.append(
                     GateResult(
                         tier="enhance",
@@ -866,7 +983,9 @@ class Nexus:
                 ev_llm = run_session_evolve(cfg, soup=soup, store=store).to_dict()
             finally:
                 store.close()
-            upg_verdict = "PREVIEW" if dry_run else ("KEPT" if ev_llm.get("promoted") else "HELD")
+            upg_verdict = (
+                "PREVIEW" if dry_run else ("KEPT" if ev_llm.get("promoted") else "HELD")
+            )
             report.gates.append(
                 GateResult(
                     tier="upgrade",
@@ -931,21 +1050,26 @@ class Nexus:
                 verify_metrics["holo_entities"] = len(hv)
                 if broken:
                     verify_metrics["holo_broken"] = broken[:20]
-                    verify_issues.append(f"Holo hash chain mismatch ({len(broken)} entity(s))")
+                    verify_issues.append(
+                        f"Holo hash chain mismatch ({len(broken)} entity(s))"
+                    )
         except Exception as exc:
             verify_metrics["holo_chain_ok"] = {"error": str(exc)}
-            verify_issues.append(f"Holo chain check failed to run: {type(exc).__name__}")
+            verify_issues.append(
+                f"Holo chain check failed to run: {type(exc).__name__}"
+            )
         efl_m = verify_metrics.get("efl") or {}
-        v_summary = (
-            f"EFL L0 {efl_m.get('passed', '?')}/{efl_m.get('total', '?')}"
-        )
+        v_summary = f"EFL L0 {efl_m.get('passed', '?')}/{efl_m.get('total', '?')}"
         if "holo_chain_ok" in verify_metrics:
             v_summary += f" · Holo chain={'ok' if verify_metrics['holo_chain_ok'] is True else 'check'}"
         report.gates.append(
             GateResult(
                 tier="verify",
-                verdict="FLAGGED" if verify_issues else ("PREVIEW" if dry_run else "KEPT"),
-                summary=v_summary + (f" (issues: {', '.join(verify_issues)})" if verify_issues else ""),
+                verdict="FLAGGED"
+                if verify_issues
+                else ("PREVIEW" if dry_run else "KEPT"),
+                summary=v_summary
+                + (f" (issues: {', '.join(verify_issues)})" if verify_issues else ""),
                 metrics=verify_metrics,
             )
         )
@@ -974,8 +1098,10 @@ class Nexus:
         checks = [asdict(c) for c in doctor_collect(self.home)]
         routes = self.a.router.describe()
         from ..hardware import inspect_edge_hardware
+
         try:
             from ..guild.mode import current_mode
+
             guild = {"mode": current_mode(self.home).value}
         except Exception as exc:  # guild is optional and must never break Nexus
             guild = {"mode": "off", "reason": str(exc)}
@@ -1005,7 +1131,11 @@ class Nexus:
                 "situations": sit_names,
             }
         except Exception as exc:
-            weights_info = {"tauls_checkpoints": 0, "active_situations": {}, "reason": str(exc)}
+            weights_info = {
+                "tauls_checkpoints": 0,
+                "active_situations": {},
+                "reason": str(exc),
+            }
         stores_info: dict[str, Any] = {}
         for label, rel, sql in (
             # helix, holo and vessel are all vessel.matrixdb.MatrixDB files: one `entities` row per
@@ -1074,7 +1204,9 @@ class Nexus:
             )
         if wt:
             sits = wt.get("active_situations") or {}
-            sit_txt = ", ".join(f"{r}={s}" for r, s in sorted(sits.items())) or "default"
+            sit_txt = (
+                ", ".join(f"{r}={s}" for r, s in sorted(sits.items())) or "default"
+            )
             lines.append(
                 f"  weights    : {wt.get('tauls_checkpoints', 0)} local TA-ULS checkpoint entry(s) · "
                 f"situations={sit_txt} (`kgirl chat` /model)"

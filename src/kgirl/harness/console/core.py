@@ -1821,5 +1821,8 @@ class Console:
             if t is not None and t.is_alive():
                 t.join(timeout=10)
         self.store.close()
+        if getattr(self, "_mcp", None) is not None:
+            self._mcp.close()
+            self._mcp = None
         if getattr(self, "ledger", None) is not None:
             self.ledger.close()
