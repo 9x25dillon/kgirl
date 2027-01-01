@@ -58,6 +58,18 @@ Hidden=true
 """
 
 
+def setUpModule():
+    """Put a stand-in spotify-launcher on PATH, so these tests don't depend on what is installed."""
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    launcher = Path(tmp.name) / "spotify-launcher"
+    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    patch = mock.patch.dict(os.environ, {"PATH": f"{tmp.name}{os.pathsep}{os.environ.get('PATH', '')}"})
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 def _write_apps(folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "spotify-launcher.desktop").write_text(SPOTIFY_DESKTOP, encoding="utf-8")
