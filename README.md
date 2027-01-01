@@ -17,103 +17,122 @@ tags:
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
 
-kgirl is a coding assistant and model lab that runs on your own computer. It edits code, remembers what worked, and trains its own small language model, TA-ULS. It was built on one desktop with an 8 GB graphics card. Cloud models are optional.
+kgirl is a coding assistant that runs on your own Linux computer. You ask for a change in plain words. It edits the code, runs your tests, shows you the diff and can undo it. It remembers what worked, and it can talk, write safety hooks for other coding agents, and train a small language model of its own.
 
-## Start with kgirl-unified
+It was built on one desktop with an 8 GB graphics card. Cloud models are optional.
 
-To install it, download a release and run `./install.sh`. See [Installing kgirl-unified](docs/INSTALL.md).
+## Install
 
-From this source folder, run these commands with Python 3.10 or newer.
-No model is needed to list components or inspect a local bundle.
+You need Python 3.10 or newer and [Ollama](https://ollama.com).
 
-```sh
-python3 scripts/kgirl_unified.py list
-python3 scripts/kgirl_unified.py status
-python3 scripts/kgirl_unified.py portal --no-open
-PYTHONPATH=src python3 -m kgirl.morph "what you want to do"
-python3 scripts/kgirl_unified.py control
-python3 scripts/kgirl_unified.py hooks --help
+1. Download every file from the [latest kgirl-unified release](https://github.com/9x25dillon/kgirl/releases) into an empty folder.
+2. In that folder, run:
+
+   ```bash
+   chmod +x *.sh
+   ./install.sh
+   ```
+
+3. Get the models:
+
+   ```bash
+   ollama pull qwen2.5-coder:7b       # writes code
+   ollama pull qwen2.5-coder:1.5b     # makes quick decisions
+   ollama pull nomic-embed-text       # finds things by meaning
+   ```
+
+On Arch this builds a package and installs it with pacman. On other Linux systems it installs in your home folder, without root. It starts no services and changes no other program's settings. Options, voice and uninstalling are covered in the [install guide](docs/INSTALL.md).
+
+## Start here
+
+Say what you want to do:
+
+```bash
+kgirl-unified morph "fix the failing login test"
+kgirl-unified morph open 1
 ```
 
-`kgirl.morph` offers the tools that fit what you ask for and learns from what you open. See [Sessions that adapt to you](docs/MORPH.md).
+It offers the few tools that fit, and learns from the ones you open. Code changes opened this way are previews, so nothing is written to your project.
 
-`control` opens any module, starts or stops services, and sets what kgirl may do, such as using only local models. See the [control guide](docs/CONTROL.md).
-
-The [unified guide](docs/UNIFIED.md) covers backup verification and local packaging.
-Guarded edits have an undo journal. Check the diff before accepting changes.
-
-## What is in it
-
-| Part | What it does |
+| Command | What it does |
 |---|---|
-| **Coding agent** | Edits a project from a plain request, runs your tests and lets you undo. Claude Code, Antigravity, Codex and Qwen Code can share it over MCP. |
-| **Nexus Studio** | The browser interface for chat, approvals, jobs and project views. There is a terminal interface too. |
-| **Atlas and Soup** | Atlas indexes your repositories and shows what a change would affect. Soup stores lessons, and new ones wait for review. |
-| **Dual mind** | Mind A is the TA-ULS model that learns between sessions. Mind B is the supervisor that tests it and decides whether to keep the result. |
-| **Hook department** | Turns a sentence such as "block publishing to npm" into a tested safety hook for your coding agents. |
-| **Research modules** | Numerical simulations and checks: `life`, `iwme`, `neutronics`, `nihiline`, `resonance` and `vessel`. |
+| `kgirl-unified morph` | Finds the right tool for what you want to do ([guide](docs/MORPH.md)) |
+| `kgirl-unified studio` | Opens the browser interface: chat, approvals, jobs and projects |
+| `kgirl-unified tui` | Opens the same kind of workspace in a terminal |
+| `kgirl-unified control` | Runs any module, starts or stops services, and sets what kgirl may do ([guide](docs/CONTROL.md)) |
+| `kgirl-unified hooks` | Writes a safety hook from a sentence ([guide](docs/hookdept/README.md)) |
+| `kgirl-unified voice` | Talks with you through Voicebox on your computer |
+| `kgirl-unified doctor` | Checks your setup |
 
-The full list, with the code path and guide for each part, is in [Capabilities](docs/CAPABILITIES.md).
+`kgirl-unified --help` lists the rest.
 
-## Quick start
-
-You need Python 3.10 or newer, `git`, `ripgrep` and [Ollama](https://ollama.com).
+## Run it from source
 
 ```bash
 git clone https://github.com/9x25dillon/kgirl.git
 cd kgirl
 python3 -m venv .venv
 source .venv/bin/activate            # fish: source .venv/bin/activate.fish
-pip install -r requirements.txt
-
-ollama pull qwen2.5-coder:7b         # writes code
-ollama pull qwen2.5-coder:1.5b       # makes quick decisions
-ollama pull nomic-embed-text         # powers search
-
+pip install numpy rich textual
 export PYTHONPATH=src                # fish: set -x PYTHONPATH src
-python3 -m kgirl.harness doctor      # checks your setup and changes nothing
+python3 -m kgirl.unified --help
 ```
 
-Then open the interface:
+`python3 -m kgirl.unified` then works like `kgirl-unified`. `doctor` also checks optional parts, so a new setup will show some failures. Training the language model also needs PyTorch.
+
+## Change code
 
 ```bash
-python3 -m kgirl.studio --open       # browser, on port 8770
-python3 -m kgirl.harness ui          # terminal; needs `pip install textual`
+# Ask for a change and have it tested
+python3 -m kgirl.harness agent code "handle empty input in parse()" \
+    -w . --files src/parse.py --verify "python3 -m pytest -q"
+
+python3 -m kgirl.harness agent diff -w .      # see what changed
+python3 -m kgirl.harness agent undo -w .      # take it back
 ```
 
-## Everyday commands
+Add `--stage` to try the change in a copy first. Claude Code, Antigravity, Codex and Qwen Code can share one kgirl through its background service, started with `python3 -m kgirl.harness daemon start`.
 
-```bash
-# Ask for a change, look at it, and undo it if you don't like it
-python3 -m kgirl.harness agent code "handle empty input in parse()" -w . --files src/parse.py
-python3 -m kgirl.harness agent diff -w .
-python3 -m kgirl.harness agent undo -w . --steps 1
+## Write a safety hook
 
-# Share one kgirl between several coding agents
-python3 -m kgirl.harness daemon start
-
-# See the state of the learning model
-python3 -m kgirl.dual status
-```
-
-## Hooks
-
-A hook is a small script your coding agent runs before or after it uses a tool. It can stop a risky action or show a warning.
-
-Eight ready-made hooks are in [`scripts/hooks`](scripts/hooks). They protect important files, stop destructive commands and check model-training code. To write your own:
+A hook is a small script that a coding agent runs before or after it uses a tool. It can block a risky action or show a warning.
 
 ```bash
 python3 -m kgirl.hookdept "block publishing packages to npm" \
     --block "npm publish" --allow "npm test" --out ~/kgirl-hooks
 ```
 
-kgirl tests the hook on your examples before saving it. It never turns a hook on: it prints the settings for you to add. See the [hook guide](docs/hookdept/README.md).
+kgirl tests the hook on your examples before saving it. It never turns a hook on: it prints the settings for you to add. Eight ready-made hooks are in [`scripts/hooks`](scripts/hooks).
 
-## Privacy
+## The desktop companion
 
-Coding runs on local models unless you allow cloud models. If you have set an Anthropic API key, kgirl may use Claude for reading and summarising tasks. Set `KGIRL_LOCAL_ONLY=1` to keep everything on your machine. Details are in [Privacy](docs/PRIVACY.md).
+[`ui/comprehendor`](ui/comprehendor/README.md) is a second mouse cursor that turns into a face you can type or talk to. It answers with a model on your computer, finds kgirl tools for you, and changes shape with what you ask. It needs KDE Plasma and runs from this source folder. It isn't in the installer.
 
-The safety checks catch mistakes. They are not a security boundary against hostile code.
+## What's inside
+
+| Part | What it does |
+|---|---|
+| **Coding agent** | Makes guarded edits with an undo journal |
+| **Atlas** | Indexes your repositories and shows what a change would affect |
+| **Soup** | Stores lessons from past work |
+| **Dual mind** | One small model, TA-ULS, learns between sessions. A supervisor tests each new version and decides whether to keep it |
+| **Research modules** | Simulations and numerical checks, including `life`, `iwme`, `neutronics`, `nihiline`, `resonance` and `vessel` |
+
+The full list is in [Capabilities](docs/CAPABILITIES.md), and the design is in [Architecture](ARCHITECTURE.md).
+
+## Privacy and safety
+
+- Code is edited by models on your computer unless you allow cloud models.
+- If you have set an Anthropic API key, kgirl may send questions and code to Claude for reading and summarising. Set `KGIRL_LOCAL_ONLY=1` to prevent that.
+- The safety checks catch mistakes. They don't protect you from hostile code.
+
+[Privacy](docs/PRIVACY.md) lists what is stored and what can leave your computer.
+
+## Known limits
+
+- **Read the diff.** In early trials, 28–36% of changes that passed their tests still missed part of the request.
+- **TA-ULS is a research model.** It doesn't write code well enough to replace the Ollama models.
+- **Live voice is new.** Speaking and transcribing were tested with recordings, not with a live microphone.
 
 ## Evidence levels
 
@@ -123,28 +142,22 @@ Claims in the documentation carry a level, so you can tell a measurement from an
 |---|---|
 | **L0** | Measured by code in this repository. You can rerun it. |
 | **L1** | Shown on a small model, or worked out from measurements. |
-| **L2** | A testable idea. The test exists but has not been run at full scale. |
+| **L2** | A testable idea that hasn't been run at full scale. |
 | **L3** | Speculation, kept apart from engineering claims. |
 
 Results, failed experiments and the roadmap are in [Benchmarks](docs/BENCHMARKS.md).
 
-## Known limits
-
-- Passing tests does not prove a change is right. In early trials, 28–36% of changes that passed their tests still missed part of the request. Read the diff.
-- TA-ULS is a research model. It does not write code well enough to replace the Ollama models.
-- Qwen4 defaults to `~/Qwen4`. In fish, use `set -gx KGIRL_QWEN4_ROOT /path/to/Qwen4` to select another directory.
-
 ## Development
 
-```bash
-python3 scripts/smoke/check_all.py                             # the main offline checks
-PYTHONPATH=src python3 -m unittest discover -s tests/hookdept -t .   # one suite
-```
+From the source setup above:
 
-The design is described in [Architecture](ARCHITECTURE.md).
+```bash
+python3 -m unittest discover -s tests/harness -t .    # the main suite, about two minutes
+python3 -m unittest discover -s tests/unified -t .    # any other suite, by folder
+```
 
 ## License
 
 Copyright 2025–2027 9x25dillon and kgirl contributors. Licensed under the [Apache License 2.0](LICENSE).
 
-Some files come from other projects and keep their own terms. They are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+Some files come from other projects and keep their own terms, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
