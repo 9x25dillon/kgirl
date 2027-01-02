@@ -30,6 +30,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("hooks", help="Write or preview a hook without activating it")
     verify = sub.add_parser("verify", help="Check SHA-256 for a collection or staged bundle")
     verify.add_argument("directory", nargs="?", type=Path, default=collection_dir())
+    sub.add_parser("up", help="Start everything: voice, coding service, Studio and the companion")
+    sub.add_parser("down", help="Stop what `up` started")
+    sub.add_parser("models", help="See the models, memory and training, or switch: models use NAME")
+    sub.add_parser("expert", help="The coding expert: status, night, use NAME")
+    sub.add_parser("proposals", help="Drafted changes to hooks, instructions and settings, for you to approve")
     release = sub.add_parser("release", help="Stage a local source release from a trusted checkout")
     release.add_argument("--arch", action="store_true", help="Build locally with makepkg and inspect with namcap")
 
@@ -99,6 +104,18 @@ def main(argv: list[str] | None = None) -> int:
     if denial:
         print(f"Request refused: {denial}", file=sys.stderr)
         return 1
+    if argv[:1] == ["models"] and argv[1:2] not in (["-h"], ["--help"]):
+        from .models import main as models_main
+        return models_main(argv[1:])
+    if argv[:1] == ["proposals"]:
+        from .proposals import main as proposals_main
+        return proposals_main(argv[1:])
+    if argv[:1] == ["expert"]:
+        from ..dual.__main__ import main as dual_main
+        return dual_main(argv)
+    if argv[:1] in (["up"], ["down"]):
+        from .everything import main as everything_main
+        return everything_main(argv)
     if argv[:1] == ["voice"]:
         from .voice import main as voice_main
         return voice_main(argv[1:])

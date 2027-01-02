@@ -67,7 +67,7 @@ SERVICES: dict[str, tuple[str | None, str]] = {
     "council": ("kgirl-council.service", "Experimental model router"),
     "lanchat": ("kgirl-lanchat.service", "Chat from your phone over Wi-Fi"),
     "lanchat-tunnel": ("kgirl-lanchat-tunnel.service", "Link between the router and Wi-Fi chat"),
-    "judge": ("kgirl-qwen4.service", "Local Qwen4 model server"),
+    "judge": ("kgirl-qwen4.service", "The large 35B model. Slower and more accurate. Needs the whole graphics card"),
     "watch": ("kgirl-watch.service", "Pop-ups that explain failures"),
     "nightly": ("kgirl-dual-nightly.timer", "Nightly training run"),
     "backup": ("kgirl-vault.timer", "Daily backup"),
