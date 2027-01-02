@@ -50,6 +50,17 @@ class ExpertTests(unittest.TestCase):
         self.assertIn("didn't pass", self.e.use("night-001")["error"])
         self.assertTrue(self.e.use("night-001", force=True)["ok"])
 
+    def test_lessons_build_on_the_best_attempt_without_switching_it_on(self):
+        for n, (after, bad) in enumerate(((0.7, "G4"), (0.9, "G3"), (0.5, "G4")), 1):
+            exam = verdict(**{bad: 1})
+            exam["gates"]["G2"]["tuned"] = after
+            self.e.gguf(f"night-{n:03d}").parent.mkdir(parents=True)
+            self.e.gguf(f"night-{n:03d}").touch()
+            self.night(exam)
+        self.assertEqual(self.e.learn_from(self.e.state()), "night-001")
+        self.assertEqual(self.night(verdict())[0]["from"], "night-001")
+        self.assertEqual(self.e.state()["active"], "")
+
     def test_the_judge_can_refuse_or_be_missing(self):
         for said in ("REJECT. Odd.", "the judge didn't start"):
             self.assertEqual(self.night(verdict(), (False, said))[0]["result"], "held")

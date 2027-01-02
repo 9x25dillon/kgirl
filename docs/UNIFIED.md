@@ -19,6 +19,9 @@ The companion asks before it changes files or runs a command you said aloud. Com
 `up` also starts a small coding model (Qwen2.5-Coder 1.5B) on the processor, so it runs beside the large one. At 03:20 each night it
 trains on fresh practice tasks and the edits you accepted, then sits the same 240-question exam as the version in use. The large
 model judges the result. **Nothing that passes is used until you say so.** Every attempt is kept with its scores.
+Each lesson builds on the best-scoring attempt so far, even one you haven't switched on. An attempt that failed a check is used only with
+`expert use NAME --anyway`. The fifth check limits how many decisions may change, so the first version always fails it
+if the model it replaces was poor.
 
 - `kgirl-unified expert status` shows each night's result.
 - `kgirl-unified expert use night-001` (or `newest`, or `base`) swaps the trained part while the model keeps running. Or say

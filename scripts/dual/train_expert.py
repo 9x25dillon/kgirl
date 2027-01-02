@@ -77,7 +77,8 @@ def main() -> int:
         ask = tok.apply_chat_template([{"role": "system", "content": r.get("system") or ""}, {"role": "user", "content": r["prompt"]}],
                                       tokenize=False, add_generation_prompt=True)
         p = tok(ask, add_special_tokens=False)["input_ids"]
-        c = tok(r["completion"] + "<|im_end|>", add_special_tokens=False)["input_ids"]
+        # The base model's own end token. It never learned <|im_end|>, and the output layer is frozen, so it can't.
+        c = tok(r["completion"] + tok.eos_token, add_special_tokens=False)["input_ids"]
         if len(p) + len(c) > args.seq:          # a cut-off answer teaches stopping early
             skipped += 1
             continue
@@ -129,13 +130,19 @@ def main() -> int:
         step += 1
         if step % 20 == 0:
             print(f"step {step} loss {sum(losses[-20:]) / 20:.4f} {time.monotonic() - began:.0f}s", flush=True)
+    model.eval()
+    stops = []
+    with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+        for x, _ in rows[:32]:                            # does it know when to stop?
+            hidden = model.base_model.model.model(input_ids=torch.tensor([x[:-1]]).cuda()).last_hidden_state[:, -1]
+            stops.append(model.base_model.model.lm_head(hidden).float().softmax(-1)[0, x[-1]].item())
     args.out.mkdir(parents=True, exist_ok=True)
     model.save_pretrained(str(args.out))
     if {p.name: sha256_file(p) for p in weights} != before:
         raise SystemExit("the base weights changed during training")
     report = {"ok": True, "steps": step, "rows": len(rows), "skipped": skipped, "first_loss": sum(losses[:20]) / len(losses[:20]),
               "last_loss": sum(losses[-20:]) / len(losses[-20:]), "seconds": round(time.monotonic() - began), "layers": layers,
-              "seed_float": args.seed_float, "started_from": str(args.start or "the base model"),
+              "stops": round(sum(stops) / len(stops), 3), "seed_float": args.seed_float, "started_from": str(args.start or "the base model"),
               "peak_mib": round(torch.cuda.max_memory_allocated() / 2**20)}
     (args.out / "train_report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report))
