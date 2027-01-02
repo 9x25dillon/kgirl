@@ -163,12 +163,12 @@ class VoiceBridgeTests(unittest.TestCase):
             self.assertEqual(client.state["indicator"], "○ off")
             self.assertTrue(client.should_use_local_fallback())
 
-    def test_second_py_who_reflects_spine_voice_tiers_and_no_posting(self):
+    def test_second_py_who_reflects_spine_voice_tiers_and_asks_before_posting(self):
         src = (HERE / "second.py").read_text(encoding="utf-8")
         self.assertNotIn("You cannot open, run or change anything else", src)
         self.assertIn("Tier C", src)
         self.assertIn("Tier A", src)
-        self.assertIn("social posting/messaging is refused", src)
+        self.assertIn("Sending and posting wait for their yes", src)
         self.assertIn("voice_bridge", src)
 
 

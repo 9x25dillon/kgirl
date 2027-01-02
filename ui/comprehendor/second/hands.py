@@ -3,7 +3,7 @@
 Reading, writing, editing, deleting, moving, or copying one named file,
 making a folder, opening a program or page, and running one stated command
 happen here. Anything that is not that shape is left for the rest of the mind.
-Secrets, sudo, disk wipes, and posting or messaging are refused.
+Secrets, sudo and disk wipes are refused. Opening programs, sending and posting are in doer.py and screen.py.
 """
 
 from __future__ import annotations
@@ -112,7 +112,7 @@ def act(text, *, opener=None, runner=None, undo_dir=None):
     if not raw:
         return None
     if _POST.match(raw):
-        return "I won't post or message anyone from here."
+        return None  # kgirl opens the page, you say what to type, and sending waits for a yes
     if m := _READ.match(raw):
         return _read(_as_path(m[1]))
     if m := _WRITE.match(raw):
@@ -138,6 +138,20 @@ def act(text, *, opener=None, runner=None, undo_dir=None):
     if m := _OPEN.match(raw):
         return _open(m[1].strip(), opener)
     return None
+
+
+def risky(text) -> str:
+    """The question to ask before doing this, if the words were heard and not typed. Empty if there's no need."""
+    raw = _prepare(" ".join((text or "").strip().split()))
+    for shape, verb, which in ((_DELETE, "Delete", 1), (_MOVE, "Move", 1), (_WRITE, "Write over", 1), (_EDIT, "Change", 1),
+                               (_CHANGE_IN, "Change", 3), (_APPEND, "Add to", 2), (_COPY, "Copy over", 2)):
+        if m := shape.match(raw):
+            path = _as_path(m[which])
+            if path is None or verb.endswith("over") and not path.exists():
+                return ""
+            return f"{verb} {path}" + (f" to {m[2]}" if verb == "Move" else "")
+    m = _RUN.match(raw)
+    return f"Run {m[1]}" if m else ""
 
 
 _PATH_WORD = re.compile(
@@ -471,6 +485,8 @@ def _open(target, opener):
         return None
     if not all(re.fullmatch(r"[A-Za-z0-9_.+-]+", p) for p in parts):
         return None
+    if opener is None:
+        return None  # kgirl knows which programs are really here
     _launch("app", parts[0], opener)
     return f"Opened {parts[0]}."
 
