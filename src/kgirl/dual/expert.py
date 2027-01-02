@@ -255,6 +255,12 @@ class Expert:
             return False, f"the judge couldn't answer: {exc}"
         return bool(re.match(r"\W*ACCEPT\b", said.strip())), said.strip()[:400]
 
+    def learn_from(self, state: dict[str, Any]) -> str:
+        """Lessons build on the best exam score so far, even one waiting for you. What is in use doesn't change."""
+        good = [(a["exam"]["after"], n) for n, a in state["adapters"].items()
+                if a.get("exam") and all(ok for g, ok in a["exam"]["gates"].items() if g != "G4") and self.gguf(n).is_file()]
+        return max(good)[1] if good else state["active"]
+
     def night(self, *, minutes: float = 25, steps: int = 1000, rows: int = 6000, log: Callable[..., None] = print) -> dict[str, Any]:
         self.dir.mkdir(parents=True, exist_ok=True)
         with (self.dir / "night.lock").open("w") as lock:
@@ -265,15 +271,17 @@ class Expert:
             state = self.state()
             count = len(state["adapters"]) + 1
             name, seed = f"night-{count:03d}", (0.1 + count * 0.6180339887498949) % 1    # a new seed each night, and repeatable
+            learn_from = self.learn_from(state)
             out, data = self.dir / "adapters" / name, self.dir / "data" / f"{name}.jsonl"
-            report: dict[str, Any] = {"made": time.strftime("%Y-%m-%d %H:%M"), "result": "failed", "why": "", "from": state["active"] or "base"}
+            report: dict[str, Any] = {"made": time.strftime("%Y-%m-%d %H:%M"), "result": "failed", "why": "",
+                                      "from": learn_from or "base", "compared_with": state["active"] or "base"}
             try:
                 report["data"] = self.collect(data, rows=rows, seed=seed)
                 log(f"{name}: {report['data']}")
                 with self._card_free():
-                    got = self.train(data, out, start=out.parent / state["active"] if state["active"] else None,
+                    got = self.train(data, out, start=out.parent / learn_from if learn_from else None,
                                      minutes=minutes, steps=steps, seed=seed)
-                    report["training"] = {k: got[k] for k in ("steps", "first_loss", "last_loss", "seconds", "peak_mib")}
+                    report["training"] = {k: got[k] for k in ("steps", "first_loss", "last_loss", "stops", "seconds", "peak_mib") if k in got}
                     log(f"{name}: {report['training']}")
                     self._decide(name, data, report, log)
             except Exception as exc:  # the night is recorded whatever happens
