@@ -12,14 +12,19 @@ what makes resume bit-exact and lets modules be added without reshuffling every 
 
 After BURN = 40 iterations two starts that differ by δ differ by ~δ·2^40, so neighbouring lanes
 (δ ≈ 0.618) and neighbouring streams (δ ≈ 0.414) are decorrelated (Level 0: tested empirically
-in tests/tauls/test_chaos.py; not a cryptographic guarantee). Arithmetic is float64 on the CPU:
-float32 orbits of the logistic map collapse onto short cycles.
+in tests/tauls/test_chaos_hardening.py; not a cryptographic guarantee). Arithmetic is float64 on
+the CPU: float32 orbits of the logistic map collapse onto short cycles. Note that while the 40-step
+polynomial recurrence `4 * x * (1 - x)` and `sqrt` are IEEE-754 binary64 bit-exact across platforms,
+the final readout `arcsin` (and `log`/`cos`/`sin` in `normal`) depends on the host C math library
+within <= 1–2 ULP; cross-machine bit-exact reproduction requires pinning `platform_fingerprint()`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
+import platform
+import sys
 
 import numpy as np
 
@@ -27,6 +32,17 @@ PHI = (math.sqrt(5.0) - 1.0) / 2.0
 SQRT2_FRAC = math.sqrt(2.0) - 1.0
 BURN = 40
 _CHUNK = 1 << 22
+
+
+def platform_fingerprint() -> dict[str, object]:
+    """Host math-library / IEEE-754 fingerprint for cross-machine bit-exactness provenance."""
+    return {
+        "machine": platform.machine(),
+        "system": platform.system(),
+        "python": platform.python_version(),
+        "numpy": np.__version__,
+        "ieee754_binary64": bool(sys.float_info.radix == 2 and sys.float_info.mant_dig == 53),
+    }
 
 
 def stream_id(*parts: object) -> int:

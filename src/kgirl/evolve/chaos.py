@@ -5,22 +5,79 @@ number generator. The engine keeps that rule, without giving up the statistics
 evolution needs:
 
     x_{n+1} = 4 x_n (1 − x_n)                invariant density ρ(x) = 1 / (π √(x(1 − x)))
-    u = (2/π) · arcsin(√x)                   maps ρ exactly onto U(0, 1)   (conjugacy to the tent map)
+    u = (2/π) · arcsin(√x)                   maps ρ onto U(0, 1) (conjugacy to the symmetric tent map T(u) = 1 − |2u − 1|)
 
-Practical safeguards (Level 0 numerics):
-  * 64 independent lanes advanced together in numpy, seeded by a golden-ratio Weyl sequence
-  * decimation (every 3rd iterate) to weaken lag-1 correlation of a single orbit
-  * a Weyl rotation added mod 1 (keeps the marginal exactly uniform, breaks residual structure)
-  * orbits that collapse onto the fixed points 0 or 3/4 (finite precision) are re-seeded
+Audit & numerical invariants (Level 0, verified in `tests/evolve/test_evolve.py` & `tests/tauls/test_chaos_hardening.py`):
+  * **Intrinsic linear whiteness vs pairwise coupling**: Under the tent conjugacy, linear lag-k autocorrelation
+    Cov(u_t, u_{t+k}) is identically 0 for every k >= 1 even at `decimate=1` ("whiteness is intrinsic"). However, at
+    `decimate=1`, (u_t, u_{t+1}) lies on the V-shaped tent graph u_{t+1} = 1 − |2 u_t − 1|, creating strong higher-order
+    nonlinear pairwise coupling (Corr((u_t − ½)², (u_{t+1} − ½)²) ≈ +1/4) that distorts Box–Muller radial-angle pairing
+    and normal kurtosis. Advancing `decimate >= 3` iterates folds 2^d tent branches (4^{-d} quadratic decay), and
+    `normal()` pairs adjacent Weyl-separated lanes `(2j, 2j+1)` so Box–Muller coordinates never come from consecutive
+    steps of the same orbit (even when `m == lanes`).
+  * **64 independent lanes** seeded by a golden-ratio Weyl sequence + mod-1 Weyl rotation on readout.
+  * **Finite-precision orbit guard**: IEEE-754 float64 orbits collapsing onto 0, 1, or the unstable fixed point 3/4 are
+     deterministically re-seeded off-orbit.
+  * **Cross-machine bit-exactness (`platform_fingerprint`)**: The polynomial recurrence `4.0 * x * (1.0 - x)` and `sqrt`
+    are IEEE-754 binary64 bit-exact across hardware, whereas transcendental readout (`arcsin`, `log`, `cos`, `sin`) uses
+    the platform C math / SIMD library (`glibc` libm / SVML / Apple `libSystem`) and may differ by <= 1–2 ULP across OS
+    or CPU architectures. Same-(arch, OS, Python, NumPy) runs are bit-for-bit identical; cross-platform archival runs
+    should log `platform_fingerprint()`.
 """
 
 from __future__ import annotations
 
 import math
+import platform
+import sys
 
 import numpy as np
 
 PHI = (math.sqrt(5.0) - 1.0) / 2.0
+
+
+def platform_fingerprint() -> dict[str, object]:
+    """Metadata required to pin cross-machine bit-for-bit transcendental readout reproducibility."""
+    return {
+        "machine": platform.machine(),
+        "system": platform.system(),
+        "python": platform.python_version(),
+        "numpy": np.__version__,
+        "ieee754_binary64": bool(sys.float_info.radix == 2 and sys.float_info.mant_dig == 53),
+    }
+
+
+def tent_orbit_diagnostics(n: int = 20_000, decimate: int = 3, seed: float = 0.3141592653589793) -> dict[str, float]:
+    """Measure single-orbit linear lag-1 whiteness, quadratic pairwise coupling, and Box–Muller kurtosis."""
+    steps = (n + 1) * max(1, int(decimate))
+    x = float(seed)
+    for _ in range(32):
+        x = 4.0 * x * (1.0 - x)
+    u = np.empty(n + 1, dtype=np.float64)
+    for idx in range(n + 1):
+        for _ in range(max(1, int(decimate))):
+            x = 4.0 * x * (1.0 - x)
+            if x < 1e-12 or x > 1.0 - 1e-12 or abs(x - 0.75) < 1e-12:
+                x = 0.05 + 0.9 * ((idx * PHI + 0.137) % 1.0)
+        u[idx] = (2.0 / math.pi) * math.asin(math.sqrt(x))
+    u1, u2 = u[:-1], u[1:]
+    lin_lag1 = float(np.corrcoef(u1, u2)[0, 1])
+    q1, q2 = (u1 - 0.5) ** 2, (u2 - 0.5) ** 2
+    quad_lag1 = float(np.corrcoef(q1, q2)[0, 1])
+    r = np.sqrt(-2.0 * np.log(np.clip(u1, 1e-12, 1.0)))
+    z_cos = r * np.cos(2.0 * np.pi * u2)
+    z_sin = r * np.sin(2.0 * np.pi * u2)
+    kurt_cos = float(((z_cos - z_cos.mean()) ** 4).mean() / (z_cos.var() ** 2))
+    kurt_sin = float(((z_sin - z_sin.mean()) ** 4).mean() / (z_sin.var() ** 2))
+    return {
+        "decimate": float(decimate),
+        "samples": float(n),
+        "total_iterates": float(steps),
+        "linear_lag1": lin_lag1,
+        "quadratic_lag1": quad_lag1,
+        "box_muller_kurtosis_cos": kurt_cos,
+        "box_muller_kurtosis_sin": kurt_sin,
+    }
 
 
 class ChaosRNG:
@@ -62,10 +119,15 @@ class ChaosRNG:
     def normal(self, size=None) -> np.ndarray | float:
         n = 1 if size is None else int(np.prod(size))
         m = (n + 1) // 2
-        u1 = np.clip(self._u(m), 1e-12, 1.0)
-        u2 = self._u(m)
+        # Interleave (2j, 2j+1) so u1 and u2 always pair distinct Weyl-separated lanes even when m == lanes
+        uv = np.asarray(self._u(2 * m), dtype=np.float64).reshape(m, 2)
+        u1 = np.clip(uv[:, 0], 1e-12, 1.0)
+        u2 = uv[:, 1]
         r = np.sqrt(-2.0 * np.log(u1))
-        z = np.concatenate([r * np.cos(2 * np.pi * u2), r * np.sin(2 * np.pi * u2)])[:n]
+        z = np.empty(2 * m, dtype=np.float64)
+        z[0::2] = r * np.cos(2.0 * np.pi * u2)
+        z[1::2] = r * np.sin(2.0 * np.pi * u2)
+        z = z[:n]
         return float(z[0]) if size is None else z.reshape(size)
 
     def integers(self, high: int, size=None):

@@ -42,3 +42,6 @@ class Backend(Protocol):
 
     def complete(self, system: str, messages: list[Message], max_tokens: int = 1024,
                  temperature: float = 0.2, stop: list[str] | None = None) -> Completion: ...
+    # Optional keyword a backend may also accept (the router passes it only to backends that do):
+    #   complete(..., format: dict | None = None)  a JSON schema the reply must follow (Ollama `format`)
+    #   stream(..., usage: dict | None = None)     filled with input_tokens/output_tokens/done_reason at the end

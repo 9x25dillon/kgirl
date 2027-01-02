@@ -45,7 +45,8 @@ class AnthropicBackend:
         return self._client
 
     def complete(self, system: str, messages: list[Message], max_tokens: int = 1024,
-                 temperature: float = 0.2, stop: list[str] | None = None) -> Completion:
+                 temperature: float = 0.2, stop: list[str] | None = None, format: dict | None = None) -> Completion:
+        # `format` (a JSON schema) is ignored: callers always parse with a fallback.
         import anthropic
         client = self._get_client()
         kwargs = dict(model=self.model, max_tokens=max_tokens, system=system,

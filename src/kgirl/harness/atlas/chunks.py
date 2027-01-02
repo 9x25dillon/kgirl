@@ -29,8 +29,9 @@ from typing import Iterable, Iterator, Sequence
 
 from ..util import fts_query, now, search_terms
 from .parse import PARSER_VERSION, FileFacts, detect_language, extract
+from ...access_rules import restricted_name
 from .secrets import secret_reason
-from .store import MAX_BYTES, SKIP_DIRS, SKIP_SUFFIXES, _git_head, _is_console_shim, _walk
+from .store import MAX_BYTES, SKIP_DIRS, SKIP_SUFFIXES, _git_head, _is_console_shim, _walk, skip_top_level
 
 Files = Iterable[tuple[str, str, str]]  # (path, text, language), as store._walk yields them
 
@@ -102,7 +103,7 @@ def build_committed(repos: Sequence[tuple[str, Path]], db_path: str | os.PathLik
 
 def committed_files(root: Path) -> Iterator[tuple[str, str, str]]:
     """Files at HEAD, read through `git archive`, filtered the way store._walk filters a working tree."""
-    proc = subprocess.Popen(["git", "-C", str(root), "archive", "--format=tar", "HEAD"], stdout=subprocess.PIPE,
+    proc = subprocess.Popen(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(root), "archive", "--format=tar", "HEAD"], stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, env={**os.environ, "GIT_LFS_SKIP_SMUDGE": "1"})
     finished = False
     try:
@@ -113,7 +114,9 @@ def committed_files(root: Path) -> Iterator[tuple[str, str, str]]:
                 parts = member.name.split("/")
                 if any(d in SKIP_DIRS or d.startswith(".") or d.endswith(".egg-info") for d in parts[:-1]):
                     continue
-                if parts[-1].endswith(SKIP_SUFFIXES):
+                if len(parts) > 1 and skip_top_level(parts[0]):
+                    continue
+                if parts[-1].endswith(SKIP_SUFFIXES) or restricted_name(member.name) or secret_reason(member.name, ""):
                     continue
                 f = tar.extractfile(member)
                 raw = f.read() if f else b""

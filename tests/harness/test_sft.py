@@ -11,7 +11,7 @@ from tests.harness._fixtures import BUGGY_REPO, write
 from tests.harness.test_jev import FIX, VERIFY, llm
 
 from kgirl.harness import sft
-from kgirl.harness.jev import CODE_OPS, JevConfig, Swarm, SwarmConfig, parse_decision
+from kgirl.harness.jev import CODE_OPS, JevConfig, Swarm, SwarmConfig, parse_decision, promote_trajectories
 from kgirl.harness.jev.agent import PROMPT_CAP, SYSTEM, Jev
 from kgirl.harness.jev.swarm import SMITH_SYSTEM
 from kgirl.harness.soup import Soup
@@ -74,7 +74,8 @@ class DecisionLogTests(unittest.TestCase):
         self.assertEqual(list(sft.rows(self.soup, "jev")), [])           # no winner, no record, nothing to learn
 
     def test_roles_export_the_format_each_model_is_used_in(self):
-        self.run_swarm()
+        res = self.run_swarm()
+        promote_trajectories(res, self.soup)
         frag, rec = self.record()
         diff = list(sft.rows(self.soup, "diff"))
         self.assertEqual(len(diff), 1)
@@ -121,7 +122,8 @@ class DecisionLogTests(unittest.TestCase):
         home.mkdir()
         self.soup.close()
         self.soup = Soup(home / "soup.db")
-        self.run_swarm()
+        res = self.run_swarm()
+        promote_trajectories(res, self.soup)
         out = self.base / "jev.jsonl"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):

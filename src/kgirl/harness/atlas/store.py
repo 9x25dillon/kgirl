@@ -25,6 +25,8 @@ from typing import Iterator
 
 from ..util import fts_query, harness_home, now, search_terms, sha1, stable_json
 from .parse import PARSER_VERSION, FileFacts, detect_language, extract
+from ...access_rules import restricted_path
+from .secrets import secret_reason
 
 SKIP_DIRS = frozenset({
     ".git", "node_modules", "__pycache__", ".venv", "venv", "env", ".env", "dist", "build", ".next",
@@ -33,6 +35,14 @@ SKIP_DIRS = frozenset({
 })
 SKIP_SUFFIXES = (".min.js", ".map", ".lock", "-lock.json", ".bundle.js")
 MAX_BYTES = 768 * 1024
+# A repo-root folder the index leaves out by default (agent sandboxes still copy it): kgirl keeps code that no
+# maintained package imports under `legacy/` since 2026-12-04. KGIRL_INDEX_LEGACY=1 indexes it again.
+INDEX_SKIP_TOP = "legacy"
+
+
+def skip_top_level(name: str) -> bool:
+    """True when `name`, a folder directly under a repo root, stays out of the index."""
+    return name == INDEX_SKIP_TOP and os.environ.get("KGIRL_INDEX_LEGACY") != "1"
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -103,6 +113,79 @@ def module_name(path: str, lang: str) -> str:
     return str(p.with_suffix(""))
 
 
+class SecretFileError(PermissionError, ValueError):
+    """`read_source` refused a file that holds a credential. Both bases on purpose: callers that already guard
+    the text with `secret_reason` catch either `PermissionError` (console) or `ValueError` (mind, builder)."""
+
+
+class _Rows:
+    """A statement's result, fetched in full while the lock was held: rows, `fetchone`, `fetchall`, `lastrowid`."""
+
+    __slots__ = ("rows", "lastrowid", "rowcount")
+
+    def __init__(self, rows: list, lastrowid: int | None, rowcount: int):
+        self.rows, self.lastrowid, self.rowcount = rows, lastrowid, rowcount
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self) -> list:
+        return list(self.rows)
+
+
+class _LockedDB:
+    """The Atlas's one SQLite connection, shared by the console, the TUI, jobs and the MCP server. Every statement
+    runs under the Atlas's lock and its rows are read before the lock is let go, so a reader never steps into
+    another thread's statement or open transaction. Writes keep using `with self._lock, self.db:` for their
+    transaction; the lock is re-entrant. (The same pattern as `mind/conversations.py`.)"""
+
+    def __init__(self, conn: sqlite3.Connection, lock):
+        self._conn, self._lock = conn, lock
+
+    def execute(self, sql: str, args=()) -> _Rows:
+        with self._lock:
+            cur = self._conn.execute(sql, args)
+            return _Rows(cur.fetchall(), cur.lastrowid, cur.rowcount)
+
+    def executemany(self, sql: str, seq) -> _Rows:
+        with self._lock:
+            cur = self._conn.executemany(sql, seq)
+            return _Rows([], cur.lastrowid, cur.rowcount)
+
+    def executescript(self, script: str) -> None:
+        with self._lock:
+            self._conn.executescript(script)
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    @property
+    def row_factory(self):
+        return self._conn.row_factory
+
+    @row_factory.setter
+    def row_factory(self, value) -> None:
+        self._conn.row_factory = value
+
+    def __enter__(self):
+        self._lock.acquire()
+        try:
+            return self._conn.__enter__()
+        except BaseException:
+            self._lock.release()
+            raise
+
+    def __exit__(self, *exc):
+        try:
+            return self._conn.__exit__(*exc)
+        finally:
+            self._lock.release()
+
+
 class Atlas:
     """Structural index over many repositories. Thread-safe for reads and ingest."""
 
@@ -111,7 +194,7 @@ class Atlas:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self._lock = threading.RLock()
-        self.db = sqlite3.connect(str(path), check_same_thread=False)
+        self.db = _LockedDB(sqlite3.connect(str(path), check_same_thread=False), self._lock)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode = WAL")
         self.db.executescript(SCHEMA)
@@ -263,7 +346,15 @@ class Atlas:
         if not row:
             raise FileNotFoundError(f"{repo}:{path} is not indexed")
         full = Path(row["root"]) / path
-        lines = full.read_text(encoding="utf-8", errors="replace").split("\n")
+        if restricted_path(full) or secret_reason(path, "") or secret_reason(str(full.resolve()), ""):
+            raise SecretFileError("protected source path")
+        text = full.read_text(encoding="utf-8", errors="replace")
+        # The indexer drops files that hold credentials; a file edited since then can still hold one, and this
+        # text goes into model prompts and answers. Say which rule, never what matched.
+        why = secret_reason(path, text)
+        if why:
+            raise SecretFileError(f"{repo}:{path} looks like it holds a secret ({why}); not reading it")
+        lines = text.split("\n")
         end = min(len(lines), end or start + 80)
         return "\n".join(f"{n:>5} {lines[n - 1]}" for n in range(max(1, start), end + 1))
 
@@ -277,10 +368,11 @@ class Atlas:
 
 def _walk(root: Path) -> Iterator[tuple[str, str, str]]:
     for dirpath, dirnames, filenames in os.walk(root):
+        at_root = dirpath == os.fspath(root)
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")
-                             and not d.endswith(".egg-info"))
+                             and not d.endswith(".egg-info") and not (at_root and skip_top_level(d)))
         for fn in sorted(filenames):
-            if fn.endswith(SKIP_SUFFIXES):
+            if fn.endswith(SKIP_SUFFIXES) or restricted_path(Path(dirpath) / fn) or secret_reason(fn, ""):
                 continue
             full = Path(dirpath) / fn
             try:
@@ -311,8 +403,8 @@ def _is_console_shim(filename: str, text: str) -> bool:
 
 def _git_head(root: Path) -> str:
     try:
-        out = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
-                             timeout=5)
+        out = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(root), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=5)
         return out.stdout.strip() if out.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         return ""

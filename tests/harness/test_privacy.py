@@ -12,12 +12,45 @@ from kgirl.harness.hermes.router import JEV, SCOUT, SMITH
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "src/kgirl/harness"
-SERVERS = ["src/kgirl/main.py", "src/kgirl/api/integrated_api_server.py", "src/kgirl/cognitive/recursive_ai_core.py",
-           "src/julia/Server.jl", "src/julia/server.jl", "src/julia/setup_limps_service.jl"]
-TRACKERS = re.compile(r"^\s*(import|from)\s+(sentry_sdk|posthog|mixpanel|segment|amplitude|stripe|web3)\b", re.M)
-ALLOWED_NETWORK = {"llm/anthropic_backend.py", "llm/ollama_backend.py", "atlas/vectors.py", "atlas/retrieval.py",
-                   "atlas/sources.py", "jev/browser.py", "jev/browser_env.py", "mcp_server.py"}
-NETWORK = re.compile(r"\b(urlopen|requests\.(get|post|put)|httpx\.|socket\.socket|aiohttp\.)")
+SERVERS = [
+    "src/kgirl/main.py",
+    "legacy/src/kgirl/api/integrated_api_server.py",
+    "legacy/src/kgirl/cognitive/recursive_ai_core.py",
+    "src/julia/Server.jl",
+    "src/julia/server.jl",
+    "src/julia/setup_limps_service.jl",
+]
+TRACKERS = re.compile(
+    r"^\s*(import|from)\s+(sentry_sdk|posthog|mixpanel|segment|amplitude|stripe|web3)\b",
+    re.M,
+)
+ALLOWED_NETWORK = {
+    "llm/anthropic_backend.py",
+    "llm/ollama_backend.py",
+    "atlas/vectors.py",
+    "atlas/retrieval.py",
+    "atlas/sources.py",
+    "jev/browser.py",
+    "jev/browser_env.py",
+    "mcp_server.py",
+    "console/server.py",
+    "console/core.py",
+    "doctor.py",
+    "agent_service/daemon.py",  # AF_UNIX socket at ~/.kgirl/agent.sock only, no TCP
+    "voice/helper.py",  # AF_UNIX socket only, no TCP
+    "llm/weights.py",  # GET $OLLAMA_HOST/api/tags (model list), same host rule as ollama_backend
+    "llm/openai_backend.py",
+}  # local llama-server judge/coder lanes; callers pass 127.0.0.1 URLs only
+LOOPBACK_ONLY = (
+    "console/server.py",
+    "console/core.py",
+    "doctor.py",
+    "llm/openai_backend.py",
+)
+URL = re.compile(r"""["'](https?://[^"'\s]+)""")
+NETWORK = re.compile(
+    r"\b(urlopen|requests\.(get|post|put)|httpx\.|socket\.socket|aiohttp\.)"
+)
 
 
 class StateTests(unittest.TestCase):
@@ -63,11 +96,25 @@ class SourceGuardTests(unittest.TestCase):
             if NETWORK.search(text):
                 self.assertIn(path.relative_to(HARNESS).as_posix(), ALLOWED_NETWORK)
 
+    def test_loopback_only_modules_name_no_other_host(self):
+        for rel in LOOPBACK_ONLY:
+            text = (HARNESS / rel).read_text(errors="replace")
+            for url in URL.findall(text):
+                self.assertRegex(
+                    url,
+                    r"^https?://(127\.0\.0\.1|localhost|\[::1\])[:/]",
+                    f"{rel}: {url}",
+                )
+
     def test_servers_do_not_bind_every_interface_by_default(self):
         for rel in SERVERS:
+            if not (ROOT / rel).is_file():      # older servers are not in every copy
+                continue
             text = (ROOT / rel).read_text(errors="replace")
             for line in text.splitlines():
-                if "0.0.0.0" in line and re.search(r"host\s*=|serve\(|uvicorn\.run", line):
+                if "0.0.0.0" in line and re.search(
+                    r"host\s*=|serve\(|uvicorn\.run", line
+                ):
                     self.fail(f"{rel}: {line.strip()}")
 
 

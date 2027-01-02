@@ -1,833 +1,163 @@
-# kgirl - Multi-Framework LLM Knowledge Platform
+---
+license: apache-2.0
+tags:
+- local-first
+- autonomous-coding
+- ollama
+- dual-mind
+- ta-uls
+- lora
+- self-improvement
+- evidence-gated
+- qwen
+---
+
+# kgirl
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
-[![Julia](https://img.shields.io/badge/Julia-1.9%2B-purple)](https://julialang.org/)
-[![Local LLM](https://img.shields.io/badge/Local_LLM-Ollama-green)](https://ollama.ai)
-[![No API Keys](https://img.shields.io/badge/No_API_Keys_Required-✓-brightgreen)](#-local-llm-setup-no-api-keys)
 
-A production-ready, multi-framework LLM knowledge processing platform that combines quantum-inspired architectures, GPU-accelerated optimization, chaos-aware routing, and topological consensus for advanced AI reasoning.
+kgirl is a coding assistant that runs on your own Linux computer. You ask for a change in plain words. It edits the code, runs your tests, shows you the diff and can undo it. It remembers what worked, and it can talk, write safety hooks for other coding agents, and train a small language model of its own.
 
-## 🚀 Now with Local LLM Support - No API Keys Required!
+It was built on one desktop with an 8 GB graphics card. Cloud models are optional.
 
-**NEW:** Run kgirl completely locally using [Ollama](https://ollama.ai) - no cloud APIs, no costs, no API keys!
+## Install
 
-- ✅ **100% Free** - No API keys or subscriptions needed
-- 🔒 **Privacy First** - Your data never leaves your machine
-- ⚡ **Fast** - Local inference, no network latency
-- 📴 **Offline** - Works without internet connection
+You need Python 3.10 or newer and [Ollama](https://ollama.com).
 
-**[→ Quick Local Setup Guide](docs/guides/LOCAL_LLM_SETUP.md)**
+1. Download every file from the [latest kgirl-unified release](https://github.com/9x25dillon/kgirl/releases) into an empty folder.
+2. In that folder, run:
 
-## 🧭 Harness: repo-aware coding assistant (Atlas · Soup · Hermes · Jev)
+   ```bash
+   chmod +x *.sh
+   ./install.sh
+   ```
 
-`src/kgirl/harness/` indexes all your repositories *structurally* (symbols, imports, clones), answers
-questions with `repo:path:line` citations, computes cross-repo **blast radius**, and runs sandboxed
-swarms of cheap "Meeseeks" agents (Jev) whose verified wins are distilled into a shared memory pool
-(Soup). Claude handles retrieval/summaries; local Ollama models handle code edits. Also exposed to
-Claude Code as an MCP server (`.mcp.json`).
+3. Get the models:
 
-```bash
-PYTHONPATH=src python -m kgirl.harness index . 9x25dillon/numbskull
-PYTHONPATH=src python -m kgirl.harness blast src/kgirl/llm/llm_adapters.py
-```
+   ```bash
+   ollama pull qwen2.5-coder:7b       # writes code
+   ollama pull qwen2.5-coder:1.5b     # makes quick decisions
+   ollama pull nomic-embed-text       # finds things by meaning
+   ```
 
-**[→ Harness guide](docs/harness/README.md)** · **[→ Cross-repo atlas report](docs/harness/ATLAS_REPORT.md)**
+On Arch this builds a package and installs it with pacman. On other Linux systems it installs in your home folder, without root. It starts no services and changes no other program's settings. Options, voice and uninstalling are covered in the [install guide](docs/INSTALL.md).
 
-## 🏺 vessel: identity as a measured, defended, portable invariant
+## Start here
 
-`src/kgirl/vessel/` gives every model its own identity. That identity lives in a MatrixDB that the model reads
-and writes, with content-addressed matrices and a hash-chained ledger. It is measured as representation
-geometry (CKA Grams) plus voice (next-byte distribution) on fixed probes. Both are invariant under any
-re-parametrization of the substrate, and that invariance is verified by group sampling, after substrate-comm.
-When the model drifts, a gated, reversible controller steers its weights back. The identity can be ceded into a
-container of another width or architecture (a numpy MLP into an AURIC transformer from patern-coding). Each
-vessel is born from a chaos-seeded genome, so siblings are measurably distinct and recognize themselves.
+Say what you want to do:
 
 ```bash
-PYTHONPATH=src python -m kgirl.vessel demo            # birth → drift → steer → consolidate → migrate (~40 s)
-PYTHONPATH=src python -m kgirl.vessel invariance      # verify the identity's invariance group
-PYTHONPATH=src python -m kgirl.vessel autopilot --rsi 3   # unattended, RSI slider 0–4 (--sweep for all)
+kgirl-unified morph "fix the failing login test"
+kgirl-unified morph open 1
 ```
 
-**[→ vessel guide, theory and evidence levels](docs/vessel/README.md)**
+It offers the few tools that fit, and learns from the ones you open. Code changes opened this way are previews, so nothing is written to your project.
 
-`src/kgirl/resonance/` rebuilds the useful core of RVSE v2.1 as validated estimators: DFA and MF-DFA,
-exact H₀ persistent homology, a designed phase-locked loop, and a constant-Q resonate-and-fire bank. The
-vessel package uses them to find families of vessels and to measure the fractal structure of each vessel's own
-voice. Individuation makes that voice markedly multifractal (Δα 0.19 → 0.50–0.66).
-**[→ resonance guide](docs/resonance/README.md)** · triage of the original in `research/resonance/`
+| Command | What it does |
+|---|---|
+| `kgirl-unified morph` | Finds the right tool for what you want to do ([guide](docs/MORPH.md)) |
+| `kgirl-unified studio` | Opens the browser interface: chat, approvals, jobs and projects |
+| `kgirl-unified tui` | Opens the same kind of workspace in a terminal |
+| `kgirl-unified control` | Runs any module, starts or stops services, and sets what kgirl may do ([guide](docs/CONTROL.md)) |
+| `kgirl-unified hooks` | Writes a safety hook from a sentence ([guide](docs/hookdept/README.md)) |
+| `kgirl-unified voice` | Talks with you through Voicebox on your computer |
+| `kgirl-unified doctor` | Checks your setup |
 
-## 🫀 life: the Algorithmic Life Equation, verified and running the harness
+`kgirl-unified --help` lists the rest.
 
-`src/kgirl/life/` rebuilds *The Thermodynamics of Being* and the *Minimal Algorithmic Life Equation* as one pure
-discrete map with checked invariants: the energy ledger closes, entropy production is ≥ 0, and states stay in
-their domains. It also provides closed-form steady states, a critical inflow E_crit that predicts the simulated
-collapse, an ODE counterpart, and the manuscript's five experimental axes.
-
-The uploaded reference had measured defects, and the rebuild removes them: the self-model died at step 49, the
-potential P was constant, the organization map was unstable, and learning continued with no free energy. Two
-errors in the mathematics are corrected: the coherence barrier is a constant, and half-cycle replica offsets
-make replica 3 redundant.
-
-`src/kgirl/harness/metabolism.py` runs the harness as an organism under the same map. It sizes and staggers Jev
-swarms with the replication criterion and sets Soup's forgetting rate (`KGIRL_LIFE=0` turns it off).
+## Run it from source
 
 ```bash
-PYTHONPATH=src python -m kgirl.life stress        # also demo, steady, ablation, perturbation, compression, stagger, triage
-PYTHONPATH=src python -m kgirl.harness vitals     # the harness's own metabolism and next swarm plan
-```
-
-**[→ life guide, findings and evidence levels](docs/life/README.md)** · triage of the originals in `research/life/`
-
-## 🧬 evolve: chaos-driven quality-diversity search · 🧠 Jev intuition · 🛠 skill forge
-
-- **`src/kgirl/evolve/`** runs MAP-Elites with logistic-chaos variation (no PRNG) and lineage-traced emergence. Its first problem evolves c-BPE-ECL assay designs inside the CN121933729A claim ranges: `PYTHONPATH=src python -m kgirl.evolve assay`. `evolve life` searches the life equation's parameters across compression × recovery. **[→ guide](docs/evolve/README.md)**
-- **Jev intuition:** accepted routines let repeat tasks run without model calls, falling back to the model on surprise.
-- **Skill forge:** verified routines become Claude Code skills (`python -m kgirl.harness skills forge --export .claude/skills`). Hand-written repo skills live in `.claude/skills/`.
-
-## 🔬 nihiline: c-BPE-ECL dual tumor-marker lab (CN121933729A)
-
-`src/kgirl/nihiline/` re-aims the Bloom bridge, nihil-leverage, phase-topology and criticality-bridge
-scripts at one assay: in-situ CEA + AFP on living MCF-7 cells via closed-bipolar-electrode ECL. It covers
-calibration and the "scar on zero", the per-cell amplification chain, the optimal pulse duty for the drive,
-a viability sentinel and array crosstalk. Also exposed as MCP tools `ecl_quantify`, `ecl_protocol`, `ecl_gap`.
-
-```bash
-PYTHONPATH=src python -m kgirl.nihiline protocol --cea 1e4 --afp 1e4
-```
-
-**[→ nihiline guide & findings](docs/nihiline/README.md)** · originals in `research/nihiline/originals/`
-
-## 📁 Repository Organization
-
-This repository has been reorganized for better clarity and maintainability:
-- **`src/kgirl/`** - Main Python package (core, quantum, cognitive, llm, neural, api, utils)
-- **`src/julia/`** - Julia source code
-- **`docs/`** - All documentation (guides, integration, technical, api)
-- **`scripts/`** - Executable scripts (setup, demo, workflows)
-- **`configs/`** - Configuration files
-- **`tests/`** - Test files
-- **`examples/`** - Example usage
-- **`research/`** - Papers and LaTeX files
-- **`data/`** - Data files and databases
-- **`frontend/`** - Frontend components
-
-**[→ Full Organization Guide](ORGANIZATION.md)**
-
-## Overview
-
-**kgirl** integrates four major AI/ML frameworks into a unified platform that transforms knowledge processing through:
-
-- **Multi-model LLM consensus** with topological coherence
-- **Quantum-inspired knowledge representation** with holographic patterns
-- **GPU-accelerated matrix optimization** via LIMPS framework
-- **Chaos-aware RAG** with Julia-based vector database
-- **Neuro-symbolic reasoning** with fractal embeddings
-- **Multi-backend optimization** (Python GPU, Julia mathematical, hybrid)
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                    KGIRL PLATFORM                               │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────┐ │
-│  │  Topological     │  │  ChaosRAGJulia   │  │   Unified    │ │
-│  │  Consensus API   │  │  Vector DB       │  │   Quantum    │ │
-│  │  (main.py)       │  │  (server.jl)     │  │   LLM System │ │
-│  ├──────────────────┤  ├──────────────────┤  ├──────────────┤ │
-│  │ • Multi-LLM      │  │ • PostgreSQL     │  │ • QHKS       │ │
-│  │ • Phase          │  │ • pgvector       │  │ • LIMPS      │ │
-│  │   Coherence      │  │ • Chaos Router   │  │ • NuRea_sim  │ │
-│  │ • Cardy Energy   │  │ • HHT/EEMD       │  │ • Numbskull  │ │
-│  │ • Trinary        │  │ • RAG Query      │  │ • 4-Layer    │ │
-│  │   Quantization   │  │ • Temporal       │  │   Embedding  │ │
-│  │ • Reranking      │  │   Causality      │  │ • Quad       │ │
-│  │                  │  │                  │  │   Entropy    │ │
-│  └──────────────────┘  └──────────────────┘  └──────────────┘ │
-│         │                      │                     │         │
-│         └──────────────────────┼─────────────────────┘         │
-│                                │                               │
-│                  ┌─────────────▼──────────────┐                │
-│                  │   Service Orchestration    │                │
-│                  │  • Ollama LLM (11434)      │                │
-│                  │  • LIMPS Julia (8000)      │                │
-│                  │  • PostgreSQL (5432)       │                │
-│                  │  • FastAPI Server (8000)   │                │
-│                  └────────────────────────────┘                │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-## Core Components
-
-### 1. Topological Consensus API (`src/kgirl/main.py`)
-
-FastAPI server providing multi-model LLM consensus with topological mathematics.
-
-**Key Features:**
-- Multi-model orchestration (OpenAI GPT-4, Anthropic Claude)
-- Phase coherence calculation using topological anyon theory
-- Cardy boundary energy for hallucination detection
-- Document reranking with spectral weights
-- Trinary quantization for efficient representation
-
-**Endpoints:**
-```bash
-GET  /health          # Service health check
-GET  /config          # System configuration
-POST /ask             # Multi-model consensus query
-POST /rerank          # Document reranking
-```
-
-**Example Usage:**
-```python
-import requests
-
-# Multi-model consensus query
-response = requests.post("http://localhost:8000/ask", json={
-    "prompt": "Explain quantum entanglement",
-    "min_coherence": 0.80,
-    "max_energy": 0.30,
-    "return_all": False
-})
-
-result = response.json()
-print(f"Answer: {result['answer']}")
-print(f"Coherence: {result['coherence']}")
-print(f"Decision: {result['decision']}")  # auto, needs_citations, or escalate
-```
-
-### 2. ChaosRAGJulia Vector Database (`server.jl`)
-
-Julia-based RAG system with chaos-aware routing and time-frequency analytics.
-
-**Key Features:**
-- PostgreSQL + pgvector (1536D embeddings)
-- KFP-inspired chaos router: `stress = σ(1.8·vol + 1.5·entropy + 0.8·|grad|)`
-- HHT/EEMD (Hilbert-Huang Transform / Ensemble Empirical Mode Decomposition)
-- Temporal causality tracking (step-1 and step-5 edges)
-- Mixed retrieval strategy (vector, graph, HHT) based on stress levels
-
-**Endpoints:**
-```bash
-POST /chaos/rag/index           # Index documents
-POST /chaos/telemetry           # Push asset telemetry
-POST /chaos/hht/ingest          # EEMD + Hilbert analysis
-POST /chaos/graph/entangle      # Upsert graph edges
-GET  /chaos/graph/:uuid         # Fetch node + edges
-POST /chaos/rag/query           # Chaos-routed RAG query
-```
-
-**Example Usage:**
-```bash
-# Index documents
-curl -X POST http://localhost:8001/chaos/rag/index \
-  -H "Content-Type: application/json" \
-  -d '{"docs": [
-    {"source": "paper.pdf", "kind": "research", "content": "Quantum computing..."}
-  ]}'
-
-# Query with chaos routing
-curl -X POST http://localhost:8001/chaos/rag/query \
-  -H "Content-Type: application/json" \
-  -d '{"q": "What is quantum computing?", "k": 5}'
-```
-
-### 3. Unified Quantum LLM System (`complete_unified_platform.py`)
-
-Integrates four major frameworks for comprehensive knowledge processing.
-
-**Integrated Frameworks:**
-
-#### a. Quantum Holographic Knowledge System (QHKS)
-- Quantum-dimensional encodings with superposition and entanglement
-- Chaos_Ragged learning (edge of chaos dynamics)
-- Orwells-egged hierarchical structuring
-- Holographic interference patterns
-- Qualia encoding (experiential knowledge)
-- Fractal resonance harmonics
-
-**Files:** `quantum_holographic_knowledge_synthesis.py`, `quantum_knowledge_processing.py`, `quantum_knowledge_database.py`
-
-#### b. LIMPS Framework
-- GPU-accelerated matrix optimization (PyTorch CUDA)
-- 4 optimization methods: sparsity, rank, structure, polynomial
-- 2D Chebyshev polynomial approximation
-- Advanced entropy analysis
-- 10-50x speedup over CPU
-
-**Files:** `quantum_limps_integration.py`, `quantum_limps_demo.py`
-**External Repo:** [9xdSq-LIMPS-FemTO-R1C](https://github.com/9x25dillon/9xdSq-LIMPS-FemTO-R1C)
-
-#### c. NuRea_sim Integration
-- Julia mathematical optimization (OSQP, Convex.jl, SCS)
-- Token-based entropy engine
-- Matrix orchestrator with declarative DAG
-- Nuclear physics simulation mathematics
-
-**Files:** `unified_quantum_llm_system.py`
-**External Repo:** [NuRea_sim](https://github.com/9x25dillon/NuRea_sim)
-
-#### d. Numbskull
-- Fractal cascade embedder (Mandelbrot, Julia, Sierpinski fractals)
-- Neuro-symbolic engine with 9 analytical modules
-- Holographic associative memory
-- Swarm intelligence and emergent protocols
-
-**Directory:** `advanced_embedding_pipeline/`
-
-## Installation
-
-### 🚀 Local LLM Setup (No API Keys)
-
-**Recommended for most users - completely free!**
-
-```bash
-# 1. Install Ollama
-curl -fsSL https://ollama.ai/install.sh | sh
-
-# 2. Start Ollama
-ollama serve  # Keep this running in a terminal
-
-# 3. Pull models (in a new terminal)
-ollama pull qwen2.5:3b        # Chat model (~2GB)
-ollama pull nomic-embed-text  # Embedding model (~270MB)
-
-# 4. Clone repository
 git clone https://github.com/9x25dillon/kgirl.git
 cd kgirl
-
-# 5. Install Python dependencies
-pip install -r requirements.txt
-
-# 6. Set up environment (already configured for local!)
-cp .env.example .env
-# No API keys needed - defaults to Ollama!
-
-# 7. Start kgirl
-python main.py
+python3 -m venv .venv
+source .venv/bin/activate            # fish: source .venv/bin/activate.fish
+pip install numpy rich textual
+export PYTHONPATH=src                # fish: set -x PYTHONPATH src
+python3 -m kgirl.unified --help
 ```
 
-**That's it!** Your local LLM is ready. [Full local setup guide →](LOCAL_LLM_SETUP.md)
+`python3 -m kgirl.unified` then works like `kgirl-unified`. `doctor` also checks optional parts, so a new setup will show some failures. Training the language model also needs PyTorch.
 
-### Cloud API Setup (Optional)
-
-If you prefer to use cloud APIs (OpenAI, Anthropic):
+## Change code
 
 ```bash
-# Prerequisites
-# Python 3.10+
-python --version
+# Ask for a change and have it tested
+python3 -m kgirl.harness agent code "handle empty input in parse()" \
+    -w . --files src/parse.py --verify "python3 -m pytest -q"
 
-# Julia 1.9+
-julia --version
-
-# PostgreSQL with pgvector
-psql --version
-
-# Quick Install
-git clone https://github.com/9x25dillon/kgirl.git
-cd kgirl
-pip install -r requirements.txt
-
-# Uncomment cloud API libraries in requirements.txt:
-# openai==1.59.5
-# anthropic==0.42.0
-pip install openai anthropic
-
-# Configure for cloud APIs in .env:
-cp .env.example .env
-# Set your API keys:
-#   OPENAI_API_KEY=sk-...
-#   ANTHROPIC_API_KEY=sk-ant-...
-#   MODELS=openai:chat=gpt-4o-mini,embed=text-embedding-3-large
-
-# Set up PostgreSQL database
-createdb chaos
-psql chaos -c "CREATE EXTENSION vector;"
-
-# Install Julia dependencies
-julia --project -e 'using Pkg; Pkg.add.(["HTTP","JSON3","LibPQ","DSP","UUIDs","Interpolations"])'
+python3 -m kgirl.harness agent diff -w .      # see what changed
+python3 -m kgirl.harness agent undo -w .      # take it back
 ```
 
-### Optional: Clone External Frameworks
+Add `--stage` to try the change in a copy first. Claude Code, Antigravity, Codex and Qwen Code can share one kgirl through its background service, started with `python3 -m kgirl.harness daemon start`.
+
+## Write a safety hook
+
+A hook is a small script that a coding agent runs before or after it uses a tool. It can block a risky action or show a warning.
 
 ```bash
-# For full LIMPS functionality
-git clone https://github.com/9x25dillon/9xdSq-LIMPS-FemTO-R1C.git
-
-# For full NuRea_sim functionality
-git clone https://github.com/9x25dillon/NuRea_sim.git
+python3 -m kgirl.hookdept "block publishing packages to npm" \
+    --block "npm publish" --allow "npm test" --out ~/kgirl-hooks
 ```
 
-## Quick Start
+kgirl tests the hook on your examples before saving it. It never turns a hook on: it prints the settings for you to add. Eight ready-made hooks are in [`scripts/hooks`](scripts/hooks).
 
-### 🚀 Local LLM Quick Start
+## The desktop companion
 
-**Fastest way to get started (5 minutes, no API keys):**
+[`ui/comprehendor`](ui/comprehendor/README.md) is a second mouse cursor that turns into a face you can type or talk to. It answers with a model on your computer, finds kgirl tools for you, and changes shape with what you ask. It needs KDE Plasma and runs from this source folder. It isn't in the installer.
 
-```bash
-# Terminal 1: Start Ollama
-ollama serve
+## What's inside
 
-# Terminal 2: Start kgirl
-python main.py
+| Part | What it does |
+|---|---|
+| **Coding agent** | Makes guarded edits with an undo journal |
+| **Atlas** | Indexes your repositories and shows what a change would affect |
+| **Soup** | Stores lessons from past work |
+| **Dual mind** | One small model, TA-ULS, learns between sessions. A supervisor tests each new version and decides whether to keep it |
+| **Research modules** | Simulations and numerical checks, including `life`, `iwme`, `neutronics`, `nihiline`, `resonance` and `vessel` |
 
-# Terminal 3: Test it!
-python test_local_llm.py
-```
+The full list is in [Capabilities](docs/CAPABILITIES.md), and the design is in [Architecture](ARCHITECTURE.md).
 
-Or use the **one-command startup**:
+## Privacy and safety
 
-```bash
-./START_NOW.sh
-```
+- Code is edited by models on your computer unless you allow cloud models.
+- If you have set an Anthropic API key, kgirl may send questions and code to Claude for reading and summarising. Set `KGIRL_LOCAL_ONLY=1` to prevent that.
+- The safety checks catch mistakes. They don't protect you from hostile code.
 
-See [LOCAL_LLM_SETUP.md](LOCAL_LLM_SETUP.md) for detailed instructions.
+[Privacy](docs/PRIVACY.md) lists what is stored and what can leave your computer.
 
-### ☁️ Cloud API Quick Start
+## Known limits
 
-### 1. Start Core Services
+- **Read the diff.** In early trials, 28–36% of changes that passed their tests still missed part of the request.
+- **TA-ULS is a research model.** It doesn't write code well enough to replace the Ollama models.
+- **Live voice is new.** Speaking and transcribing were tested with recordings, not with a live microphone.
 
-```bash
-# Start all services with one command
-./START_NOW.sh
+## Evidence levels
 
-# Or manually:
-# Terminal 1: Start Ollama
-ollama serve
+Claims in the documentation carry a level, so you can tell a measurement from an idea.
 
-# Terminal 2: Start Julia LIMPS service
-cd 9xdSq-LIMPS-FemTO-R1C
-bash start_limps.sh
+| Level | Meaning |
+|---|---|
+| **L0** | Measured by code in this repository. You can rerun it. |
+| **L1** | Shown on a small model, or worked out from measurements. |
+| **L2** | A testable idea that hasn't been run at full scale. |
+| **L3** | Speculation, kept apart from engineering claims. |
 
-# Terminal 3: Start ChaosRAG Julia server
-julia server.jl
-
-# Terminal 4: Start main API
-python main.py
-```
-
-### 2. Basic Usage Examples
-
-#### Topological Consensus Query
-
-```python
-import asyncio
-import requests
-
-# Query multiple LLMs with consensus
-response = requests.post("http://localhost:8000/ask", json={
-    "prompt": "Explain the implications of quantum entanglement for computing",
-    "min_coherence": 0.75,
-    "max_energy": 0.35
-})
-
-result = response.json()
-print(f"Consensus Answer: {result['answer']}")
-print(f"Model Agreement (Coherence): {result['coherence']:.2%}")
-print(f"Hallucination Risk (Energy): {result['energy']:.2%}")
-print(f"Decision: {result['decision']}")
-```
-
-#### ChaosRAG Knowledge Query
-
-```bash
-# Index documents
-curl -X POST http://localhost:8001/chaos/rag/index \
-  -H "Content-Type: application/json" \
-  -d '{
-    "docs": [
-      {
-        "source": "quantum_computing.pdf",
-        "kind": "research",
-        "content": "Quantum computers use qubits that can exist in superposition...",
-        "meta": {"author": "Alice", "year": 2024}
-      }
-    ]
-  }'
-
-# Query with chaos-aware routing
-curl -X POST http://localhost:8001/chaos/rag/query \
-  -H "Content-Type: application/json" \
-  -d '{"q": "How do quantum computers work?", "k": 5}'
-```
-
-#### Unified Quantum LLM System
-
-```python
-from complete_unified_platform import CompleteUnifiedPlatform, CompleteSystemConfig
-import asyncio
-
-async def main():
-    # Create system with all frameworks enabled
-    config = CompleteSystemConfig(
-        enable_numbskull_embeddings=True,
-        enable_neuro_symbolic=True,
-        enable_holographic_memory=True,
-        use_quad_entropy=True
-    )
-
-    platform = CompleteUnifiedPlatform(config)
-    await platform.initialize()
-
-    # Process knowledge with all 4 frameworks
-    result = await platform.process_complete(
-        knowledge_source="quantum_physics_textbook.pdf",
-        use_all_backends=True
-    )
-
-    print(f"Processing Results:")
-    print(f"  - Quantum encoding: {result.quantum_dimensions}D")
-    print(f"  - LIMPS optimization: {result.limps_compression:.1%}")
-    print(f"  - Entropy scores: {result.entropy_scores}")
-    print(f"  - Neuro-symbolic insights: {len(result.insights)}")
-
-asyncio.run(main())
-```
-
-## Workflow & Pipelines
-
-### Knowledge Processing Pipeline
-
-```
-1. Ingestion
-   ↓ (PDFs, code, text, equations)
-2. Multi-Layer Embedding
-   ↓ (Semantic, Mathematical, Fractal, Holographic)
-3. Triple-Backend Optimization
-   ↓ (LIMPS GPU, NuRea Julia, Numbskull)
-4. Quad Entropy Analysis
-   ↓ (4 entropy engines)
-5. Vector Database Storage
-   ↓ (PostgreSQL + pgvector)
-6. Chaos-Aware Indexing
-   ↓ (ChaosRAG router)
-7. Query Processing
-   ↓ (Multi-model consensus + RAG)
-8. Topological Validation
-   ↓ (Coherence + Energy metrics)
-9. Response Generation
-   └→ (Validated, contextualized answer)
-```
-
-### Multi-Model Consensus Pipeline
-
-```
-User Query
-   ↓
-1. Route to Multiple LLMs (OpenAI + Anthropic)
-   ↓
-2. Generate Parallel Responses
-   ↓
-3. Embed All Responses
-   ↓
-4. Calculate Phase Coherence
-   │ (Topological anyon weights)
-   ↓
-5. Calculate Cardy Energy
-   │ (Hallucination detection)
-   ↓
-6. Apply Decision Logic
-   │ • High coherence + Low energy → Auto-respond
-   │ • Medium values → Request citations
-   │ • Low coherence OR High energy → Escalate to human
-   ↓
-7. Return Weighted Consensus
-```
-
-### Chaos-Aware RAG Pipeline
-
-```
-Query
-   ↓
-1. Calculate System Stress
-   │ stress = σ(1.8·vol + 1.5·entropy + 0.8·|grad|)
-   ↓
-2. Determine Retrieval Mix
-   │ • Low stress → Vector search (90%)
-   │ • Medium stress → Vector (60%) + Graph (30%) + HHT (10%)
-   │ • High stress → Graph (50%) + HHT (40%) + Vector (10%)
-   ↓
-3. Execute Mixed Retrieval
-   ↓
-4. Apply Temporal Causality
-   │ (step-1 and step-5 edge traversal)
-   ↓
-5. Generate Context-Aware Response
-   │ (OpenAI GPT-4 with retrieved context)
-   ↓
-6. Return Answer + Metadata
-```
-
-## Key Scripts & Entry Points
-
-| File | Purpose | Usage |
-|------|---------|-------|
-| `main.py` | Topological Consensus API | `python main.py` |
-| `server.jl` | ChaosRAG Julia server | `julia server.jl` |
-| `complete_unified_platform.py` | Unified 4-framework system | `python complete_unified_platform.py` |
-| `quantum_llm_interface.py` | Interactive REPL | `python quantum_llm_interface.py` |
-| `START_NOW.sh` | Start all services | `./START_NOW.sh` |
-| `start_all_services.sh` | Service orchestration | `./start_all_services.sh` |
-
-## Configuration
-
-### Environment Variables
-
-**IMPORTANT**: All configuration values, especially service ports, should be defined in your `.env` file. The `.env.example` file serves as the single source of truth for available configuration options.
-
-```bash
-# API Keys
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
-
-# Database
-DATABASE_URL=postgres://user:pass@localhost:5432/chaos
-
-# LLM Models
-OPENAI_CHAT_MODEL=gpt-4o-mini
-OPENAI_EMBED_MODEL=text-embedding-3-large
-ANTHROPIC_CHAT_MODEL=claude-3-5-sonnet-latest
-
-# Topological Parameters
-CENTRAL_CHARGE=627
-N_ANYONS=5
-
-# Service Ports (all configurable via .env)
-MAIN_API_PORT=8000        # Topological Consensus API (main.py)
-CHAOS_RAG_PORT=8001       # ChaosRAG Julia service (server.jl)
-LIMPS_PORT=8000           # LIMPS Julia service (external)
-OLLAMA_PORT=11434         # Ollama LLM service
-```
-
-**Port Configuration Notes:**
-- All services read their ports from environment variables
-- To change ports, update your `.env` file (copy from `.env.example`)
-- The services will automatically use the configured ports on startup
-- Default values are provided if environment variables are not set
-
-### Model Configuration Files
-
-- `config_v3.1.json` - Main model configuration
-- `config_lfm2.json` - LFM2 model settings
-- `config_671B.json` - Large model (671B parameters)
-- `config_236B.json` - Medium model (236B parameters)
-- `config_16B.json` - Small model (16B parameters)
-
-## API Reference
-
-### Topological Consensus API
-
-#### POST /ask
-Query multiple LLMs with topological consensus.
-
-**Request:**
-```json
-{
-  "prompt": "string",
-  "min_coherence": 0.80,
-  "max_energy": 0.30,
-  "return_all": false
-}
-```
-
-**Response:**
-```json
-{
-  "answer": "string",
-  "decision": "auto|needs_citations|escalate",
-  "coherence": 0.85,
-  "energy": 0.25,
-  "weights": [0.6, 0.4],
-  "model_names": ["openai:gpt-4o-mini", "anthropic:claude-3-5-sonnet"],
-  "all_outputs": ["response1", "response2"]
-}
-```
-
-#### POST /rerank
-Rerank documents using spectral coherence weights.
-
-**Request:**
-```json
-{
-  "query": "string",
-  "docs": [
-    {"id": "doc1", "text": "content1"},
-    {"id": "doc2", "text": "content2"}
-  ],
-  "trinary_threshold": 0.25,
-  "alpha": 0.7,
-  "beta": 0.3
-}
-```
-
-**Response:**
-```json
-{
-  "ranked_ids": ["doc2", "doc1"],
-  "scores": [0.92, 0.78]
-}
-```
-
-### ChaosRAG API
-
-#### POST /chaos/rag/query
-Query knowledge base with chaos-aware routing.
-
-**Request:**
-```json
-{
-  "q": "What is quantum computing?",
-  "k": 5
-}
-```
-
-**Response:**
-```json
-{
-  "answer": "Quantum computing is...",
-  "sources": ["doc1", "doc2"],
-  "stress_level": 0.45,
-  "retrieval_mix": {"vector": 0.6, "graph": 0.3, "hht": 0.1}
-}
-```
-
-## Performance
-
-### Benchmarks
-
-| Component | Metric | Performance |
-|-----------|--------|-------------|
-| LIMPS GPU Optimization | Speedup | 10-50x vs CPU |
-| Matrix Compression | Ratio | 30-70% with <5% loss |
-| Chaos Router | Latency | <100ms query routing |
-| Multi-Model Consensus | Coherence | 85%+ typical |
-| Vector Search | Throughput | 10k queries/sec |
-| HHT Analysis | Processing | 1k samples/sec |
-
-### Scalability
-
-- Horizontal scaling via multiple FastAPI workers
-- Distributed knowledge base with network sync
-- GPU acceleration for matrix operations
-- Async/await for concurrent processing
-- Connection pooling for database
+Results, failed experiments and the roadmap are in [Benchmarks](docs/BENCHMARKS.md).
 
 ## Development
 
-### Running Tests
+From the source setup above:
 
 ```bash
-# All tests
-pytest
-
-# Specific modules
-pytest tests/test_emergent_system.py
-pytest tests/test_system.py
-
-# With coverage
-pytest --cov=. --cov-report=html
+python3 -m unittest discover -s tests/harness -t .    # the main suite, about two minutes
+python3 -m unittest discover -s tests/unified -t .    # any other suite, by folder
 ```
-
-### Code Quality
-
-```bash
-# Format code
-black .
-
-# Lint
-flake8
-
-# Type checking
-mypy .
-```
-
-## Documentation
-
-- **`UNIFIED_SYSTEM_README.md`** - Comprehensive unified system guide
-- **`FINAL_PROJECT_SUMMARY.md`** - Complete project overview
-- **`QUANTUM_KNOWLEDGE_README.md`** - QHKS documentation
-- **`QUANTUM_LIMPS_INTEGRATION_README.md`** - LIMPS integration guide
-- **`QUICKSTART.md`** - Quick setup guide
-- **`COMPLETE_STARTUP_GUIDE.md`** - Detailed startup instructions
-- **`SERVICE_STARTUP_GUIDE.md`** - Service management
-
-## External Integrations
-
-### Required Services
-
-1. **Ollama** - Local LLM inference
-   ```bash
-   ollama serve
-   ollama pull qwen2.5:3b
-   ```
-
-2. **PostgreSQL + pgvector** - Vector database
-   ```bash
-   createdb chaos
-   psql chaos -c "CREATE EXTENSION vector;"
-   ```
-
-3. **Julia** - Mathematical backend
-   ```bash
-   julia --project -e 'using Pkg; Pkg.instantiate()'
-   ```
-
-### Optional Frameworks
-
-- **[LIMPS](https://github.com/9x25dillon/9xdSq-LIMPS-FemTO-R1C)** - GPU-accelerated matrix optimization
-- **[NuRea_sim](https://github.com/9x25dillon/NuRea_sim)** - Nuclear physics simulation
-- **CTH** - Topological consciousness library (custom path via `CTH_PATH`)
 
 ## License
 
-This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
+Copyright 2025–2027 9x25dillon and kgirl contributors. Licensed under the [Apache License 2.0](LICENSE).
 
-Code components are also available under [LICENSE-CODE](LICENSE-CODE).
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on:
-- Code style and standards
-- Testing requirements
-- Documentation updates
-- Pull request process
-
-## Security
-
-For security issues, see [SECURITY.md](SECURITY.md).
-
-## Acknowledgments
-
-- Topological consciousness theory integration
-- Quantum-inspired algorithms research community
-- Julia mathematical optimization ecosystem
-- Open-source LLM community (Ollama, OpenAI, Anthropic)
-- PostgreSQL and pgvector teams
-
-## Citation
-
-If you use this platform in research, please cite:
-
-```bibtex
-@software{kgirl2025,
-  title={kgirl: Multi-Framework LLM Knowledge Platform},
-  author={9x25dillon},
-  year={2025},
-  url={https://github.com/9x25dillon/kgirl},
-  license={Apache-2.0}
-}
-```
-
-## Support
-
-- **Issues**: [GitHub Issues](https://github.com/9x25dillon/kgirl/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/9x25dillon/kgirl/discussions)
-- **Documentation**: See `docs/` directory
-
----
-
-**Built with**: Python, Julia, PostgreSQL, FastAPI, PyTorch, NumPy, SciPy, and the collective intelligence of the open-source community.
+Some files come from other projects and keep their own terms, listed in [THIRD_PARTY.md](THIRD_PARTY.md).

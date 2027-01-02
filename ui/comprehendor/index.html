@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>comprehendor</title>
+<style>
+:root{
+  --ground:#121513; --bone:#d9d2c4; --ash:#a8a193; --petal:#ef6f8e; --stem:#8fb09c; --violet:#a896d8;
+  --read:"Noto Serif CJK JP","Noto Serif",Georgia,serif; --code:"MesloLGS Nerd Font","MesloLGS Nerd Font Mono","Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--ground);color:var(--bone);overflow:hidden}
+body{font:400 17px/1.7 var(--read)}
+#backdrop{position:fixed;inset:0;z-index:0;display:block;width:100%;height:100%;object-fit:cover;filter:saturate(.72) contrast(.94) brightness(.78);pointer-events:none;transition:opacity 1.8s ease}
+canvas{position:fixed;inset:0;z-index:1;width:100%;height:100%}
+#names,#tell,#low,#ask,#near,#cap{z-index:2}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:inherit}
+:focus{outline:none}
+:focus-visible{outline:1px dashed var(--bone);outline-offset:5px}
+#near:focus-visible{outline:none}
+::selection{background:#ad3757;color:#fff}
+
+.n{position:fixed;left:0;top:0;padding:4px 7px;font:13px/1.2 var(--code);color:var(--ash);white-space:nowrap;transition:opacity .5s,color .3s;will-change:transform}
+.n::before{content:"";position:absolute;left:-8px;right:-8px;top:-34px;bottom:-4px}
+.n:hover,.n:focus-visible,.n.lit{color:#fff}
+.n.off{opacity:.16}
+.n.gone{opacity:0;pointer-events:none;visibility:hidden}
+.n.pick{color:#fff;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:5px;text-decoration-color:var(--petal)}
+.n.found{color:#fff;text-decoration:underline 2px var(--stem);text-underline-offset:5px}
+.n.missed{color:var(--petal);text-decoration:underline 2px dotted var(--petal);text-underline-offset:5px}
+.n.extra{color:var(--ash);text-decoration:line-through}
+
+#tell{position:fixed;max-width:21rem;margin:0;font-size:16px;line-height:1.55;pointer-events:none;opacity:0;transition:opacity .25s;text-shadow:0 0 10px var(--ground),0 0 4px var(--ground)}
+#tell span{display:block;color:var(--ash);font-size:14px;margin-top:.35em}
+
+#low{position:fixed;left:4vw;right:4vw;bottom:0;padding:0 0 26px;display:flex;gap:2.5rem;align-items:flex-end;justify-content:space-between}
+#call{flex:1;min-width:0}
+#q{width:100%;background:none;border:0;color:#fff;font:300 25px/1.4 var(--read);padding:0;caret-color:var(--petal)}
+#q::placeholder{color:var(--ash);opacity:1}
+#q:focus-visible{outline:none}
+#status{margin:0;min-height:1.7em;color:var(--ash);font-size:15px}
+#side{display:flex;gap:1.6rem;font-size:15px;color:var(--ash);white-space:nowrap;padding-bottom:3px}
+.act{text-decoration:underline 1px;text-underline-offset:5px;text-decoration-color:#7a7468;transition:color .2s,text-decoration-color .2s}
+.act:hover{color:#fff;text-decoration-color:var(--petal)}
+.main{color:#fff;text-decoration-color:var(--petal);text-decoration-thickness:2px}
+
+#ask{position:fixed;left:0;right:0;bottom:0;padding:30px 4vw 26px;display:none;background:linear-gradient(transparent,var(--ground) 34px)}
+#ask p{margin:0 0 .5rem;max-width:88vw;font-size:19px;line-height:1.5}
+#ask .row{display:flex;gap:2rem;flex-wrap:wrap}
+
+#near{position:fixed;left:54vw;right:0;top:0;bottom:0;overflow:auto;padding:9vh 6vw 12vh 0;display:none;scrollbar-color:#47433b transparent;scrollbar-width:thin}
+#near h1{font:300 clamp(34px,4.2vw,62px)/1.12 var(--read);margin:0 0 1.1rem;color:#fff;overflow-wrap:anywhere}
+#near h2{font:400 21px/1.4 var(--read);margin:3rem 0 .7rem;color:#fff}
+#near h3{font:15px/1.5 var(--code);margin:1.7rem 0 .2rem;color:var(--petal);overflow-wrap:anywhere}
+#near h3 span{color:var(--ash)}
+#near p{margin:0 0 .8rem;max-width:38rem}
+#near .big{font-size:21px;line-height:1.6}
+#near .quiet{color:var(--ash);font-size:15px}
+#near ul{list-style:none;padding:0;margin:.3rem 0 0;max-width:40rem;font-size:15px;line-height:1.55}
+#near li{margin:0 0 .4rem;overflow-wrap:anywhere}
+#near code,#near pre{font:14px/1.6 var(--code)}
+#near li code{color:var(--stem)}
+#near pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:44rem;color:var(--ash);margin:0}
+#near .row{display:flex;gap:1.8rem;flex-wrap:wrap;margin:1.6rem 0 0}
+#near .names{display:flex;flex-wrap:wrap;gap:.5rem 1.4rem;font:15px/1.5 var(--code)}
+.three{margin:2rem 0 0;display:grid;grid-template-columns:120px 1fr;gap:14px 20px;align-items:center;max-width:38rem;font-size:16px;line-height:1.45}
+.bar{display:flex;gap:12px;height:13px}.bar i{flex:1;background:var(--ash)}.bar.whole i{background:var(--bone)}
+#cap{position:fixed;left:3vw;width:46vw;bottom:26px;margin:0;text-align:center;color:var(--ash);font-size:15px;line-height:1.5;display:none;pointer-events:none}
+#cap b{font:14px var(--code);color:#fff}
+@media(max-width:900px){
+  #near{left:6vw;top:44vh;padding:1rem 6vw 12vh 0}#cap{display:none!important}
+  #low{flex-direction:column;align-items:stretch;gap:.3rem}.n{font-size:11px}#q{font-size:20px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<img id="backdrop" alt="" aria-hidden="true">
+<canvas id="c" aria-hidden="true"></canvas>
+<main id="names" aria-label="The parts of kgirl"></main>
+<p id="tell" role="status"></p>
+<div id="low">
+  <div id="call">
+    <p id="status" aria-live="polite"></p>
+    <input id="q" autocomplete="off" spellcheck="false" aria-label="Call something by name, or by what it does" placeholder="call something by name, or by what it does">
+  </div>
+  <div id="side"><button class="act" id="past"></button><button class="act" id="still"></button></div>
+</div>
+<div id="ask" aria-live="polite"></div>
+<p id="cap"></p>
+<article id="near" tabindex="-1"></article>
+
+<script src="assets/backgrounds.js"></script>
+<script src="kgirl.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), {things,meta}=window.KGIRL||{things:{},meta:{}};
+const c=$("c"),g=c.getContext("2d"),TAU=Math.PI*2;
+const backdrop=$("backdrop"),BACKGROUNDS=Array.isArray(window.COMPREHENDOR_BACKGROUNDS)?window.COMPREHENDOR_BACKGROUNDS:[];
+const say=k=>k.replace("harness.","").replace(/_/g," ");
+const num=(n,one,many)=>n+" "+(n===1?one:many);
+const list=a=>a.length<2?a.join(""):a.slice(0,-1).join(", ")+" and "+a[a.length-1];
+const el=(t,cls,txt)=>{const e=document.createElement(t);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
+
+/* deterministic scatter: the logistic map, folded, never dice (as in kgirl.evolve.chaos) */
+let x0=.4123;const fold=()=>{x0=4*x0*(1-x0);return Math.acos(1-2*x0)/Math.PI};
+const N=4096,sx=new Float32Array(N),sy=new Float32Array(N);
+for(let i=0;i<N;i++){const a=fold()*TAU,r=Math.sqrt(fold());sx[i]=Math.cos(a)*r;sy[i]=Math.sin(a)*r}
+
+const LIVING=["#6a2f6b","#8f3365","#b83f69","#dc4f76","#f06c8d","#ffa3b7"],
+      ALONE =["#473c80","#5a4d99","#7061b0","#8877c6","#a292da","#c0b3ec"];
+
+const T=Object.keys(things).map(k=>({k,...things[k],pick:false,mark:""}));
+const by=Object.fromEntries(T.map(t=>[t.k,t]));
+let past=[];try{past=JSON.parse(localStorage.getItem("comprehendor.foretold")||"[]")}catch{}
+let seen={};try{seen=JSON.parse(localStorage.getItem("comprehendor.seen")||"{}")}catch{}
+const keep=(k,v)=>{try{localStorage.setItem("comprehendor."+k,JSON.stringify(v))}catch{}};
+function showBackground(index){
+  if(!BACKGROUNDS.length)return;
+  const i=((index%BACKGROUNDS.length)+BACKGROUNDS.length)%BACKGROUNDS.length;
+  const file=BACKGROUNDS[i];
+  backdrop.style.opacity="0";
+  backdrop.onload=()=>{backdrop.style.opacity="1"};
+  backdrop.onerror=()=>{backdrop.style.opacity="0"};
+  backdrop.src="assets/backgrounds/"+encodeURI(file);
+  backdrop.dataset.file=file;
+  keep("backgroundIndex",(i+1)%BACKGROUNDS.length);
+}
+const best=k=>past.reduce((m,p)=>p.k===k?Math.max(m,p.score):m,-1);
+const HELD=.75;
+T.sort((a,b)=>a.leans.length-b.leans.length||(a.k<b.k?-1:1)).forEach((t,i)=>{
+  t.i=i;t.seed=(i*137)%N;t.score=best(t.k);t.kap=0;t.near=0;t.a=1;
+  t.v=Math.log(1+t.leans.length)/Math.log(15);t.len=62+62*t.v+Math.min(26,Math.sqrt(t.lines)/3.6);
+  t.rot=.72+sx[i*3]*.75;t.pal=t.leans.length?LIVING:ALONE;
+  t.text=t.inner.map(f=>f.text).join(" ").slice(0,900)||t.k;
+  const b=el("button","n",say(t.k));b.title="";t.el=b;$("names").append(b);
+  b.onclick=()=>touch(t);b.onmouseenter=b.onfocus=()=>{hover=t};b.onmouseleave=b.onblur=()=>{if(hover===t)hover=null};
+});
+const rest=t=>t.score>=0?.66+.34*t.score:seen[t.k]?.84:.66;
+
+let W,H,D,mode="field",cur=null,hover=null,matches=null,petalAt=-1,mx=-1,my=-1;
+let still=matchMedia("(prefers-reduced-motion:reduce)").matches,clock=0,backgroundIndex=0;
+try{backgroundIndex=Number(JSON.parse(localStorage.getItem("comprehendor.backgroundIndex")||"0"))||0}catch{}
+showBackground(backgroundIndex);
+if(BACKGROUNDS.length)backgroundIndex=(backgroundIndex+1)%BACKGROUNDS.length;
+if(BACKGROUNDS.length>1)setInterval(()=>{if(!still){showBackground(backgroundIndex);backgroundIndex=(backgroundIndex+1)%BACKGROUNDS.length}},28000);
+
+function lay(){
+  D=Math.min(devicePixelRatio||1,1.5);W=innerWidth;H=innerHeight;c.width=W*D;c.height=H*D;
+  const top=58,bot=H-168,n=T.length,k=Math.min(1,W/1500);
+  /* what everything leans on gathers low and heavy; what nothing leans on drifts loose above it */
+  T.forEach((t,i)=>{const a=i*2.39996,sp=.44-.2*t.v,m=Math.sqrt(((i*.618034)%1)*.85+.15);t.L=t.len*k;t.w=Math.max(t.el.offsetWidth-6,t.L*.84);t.h=t.L*.56+17;
+    t.x=W*(.3+.42*t.v+Math.cos(a)*m*sp);t.y=top+(bot-top)*(.3+.44*t.v+Math.sin(a)*m*sp*1.25)});
+  for(let r=0;r<700;r++)for(let i=0;i<n;i++){const a=T[i];
+    for(let j=i+1;j<n;j++){const b=T[j],dx=b.x-a.x,dy=b.y-a.y,ox=(a.w+b.w)/2+7-Math.abs(dx),oy=(a.h+b.h)/2+13-Math.abs(dy);
+      if(ox>0&&oy>0){if(ox<oy*1.3){const m=ox*.24*(dx<0?-1:1);a.x-=m;b.x+=m}else{const m=oy*.24*(dy<0?-1:1);a.y-=m;b.y+=m}}}
+    a.x=Math.max(a.w/2+14,Math.min(W-a.w/2-14,a.x));a.y=Math.max(top,Math.min(bot,a.y))}
+}
+
+function petal(x,y,ang,len,wid,text,kap,seed,fs,pal,hue,alpha,bend){
+  if(alpha<.02)return;
+  const co=Math.cos(ang)*D,si=Math.sin(ang)*D;g.setTransform(co,si,-si,co,x*D,y*D);
+  g.font=fs+"px 'MesloLGS Nerd Font','Liberation Mono',monospace";
+  const du=fs*.62,rows=fs*1.06,cols=Math.ceil(len/du),mid=Math.ceil(wid/rows),loose=Math.pow(1-kap,1.35)*len*1.25;let n=0,ci=-1,last=-1;g.globalAlpha=alpha;
+  for(let u=0;u<len;u+=du){ci++;const f=u/len,cr=loose*f*f,half=wid*Math.pow(Math.sin(Math.PI*Math.pow(f,.82)),.9),band=Math.min(5,f*6.2|0);
+    if(band!==last){last=band;g.fillStyle=hue==null?pal[band]:`hsl(${(hue+f*90)%360} 78% ${58+f*16}%)`}
+    const off=Math.sin(f*Math.PI)*bend*len;
+    const m=Math.floor(half/rows);
+    for(let r=-m;r<=m;r++){n++;const ch=text[((r+mid)*cols+ci)%text.length];if(ch===" ")continue;const q=(seed+n*7)%N;
+      g.fillText(ch,u+sx[q]*cr,r*rows+off+sy[q]*cr)}}
+}
+function stem(a,b,col,al,w,bow){g.setTransform(D,0,0,D,0,0);g.globalAlpha=al;g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.moveTo(a[0],a[1]);
+  g.quadraticCurveTo((a[0]+b[0])/2+(b[1]-a[1])*bow,(a[1]+b[1])/2-(b[0]-a[0])*bow,b[0],b[1]);g.stroke()}
+
+let prev=0;
+function frame(ms){
+  requestAnimationFrame(frame);
+  const dt=Math.min(.05,(ms-prev)/1000||0);prev=ms;if(!still)clock+=dt;
+  g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.fillStyle="rgba(18,21,19,.48)";g.fillRect(0,0,c.width,c.height);g.textBaseline="middle";
+  const wide=W>900,cx=wide?W*.27:W/2,cy=wide?H*.46:H*.22,R=wide?Math.min(W*.25,H*.4):Math.min(W*.4,H*.19);
+  const ease=still?1:1-Math.exp(-dt*5);
+  for(const t of T){
+    const me=t===cur,hot=t===hover||(matches&&matches.has(t)),open=mode==="near"&&me;
+    /* renewal: what was disturbed returns. dk/dt = a(1-k) */
+    const goal=hot||me||t.pick||t.mark==="found"||t.mark==="missed"?1:rest(t);
+    t.kap+=(goal-t.kap)*(still?1:1-Math.exp(-dt*(open?1.5:2.6)));
+    t.near+=((open?1:0)-t.near)*ease;
+    let a=1;if(mode==="near"||mode==="past")a=me&&mode==="near"?1:wide&&t.px<W*.48?(mode==="past"&&t.score>=HELD?1:.2):0;else if(matches)a=hot?1:.1;else if(mode==="answer")a=me||t.mark?1:.14;else if(hover&&!hot&&mode==="field")a=hover.needs.includes(t.k)?.95:.17;
+    t.a+=(a-t.a)*ease;
+    const q=t.score>=HELD?.12:1,s=t.seed;  /* what is held stops falling */
+    t.px=t.x+Math.sin(clock*.23+s)*7*q;t.py=t.y+Math.sin(clock*.17+s*1.7)*9*q;
+    t.ang=t.rot+Math.sin(clock*.19+s*.6)*.22*q;
+  }
+  /* every real connection, as one falling bouquet of stems */
+  if(mode==="field"){g.setTransform(D,0,0,D,0,0);g.lineWidth=1;g.strokeStyle="#6f9580";g.globalAlpha=hover||matches?.035:.1;g.beginPath();
+    for(const t of T)for(const k of t.needs){const o=by[k],bx=(t.px+o.px)/2+(o.py-t.py)*.13,by_=(t.py+o.py)/2-(o.px-t.px)*.13;g.moveTo(t.px,t.py-15);g.quadraticCurveTo(bx,by_-15,o.px,o.py-15)}g.stroke();
+    if(hover&&!matches)for(const k of hover.needs){const o=by[k];stem([hover.px,hover.py-15],[o.px,o.py-15],"#8fb09c",.7,1.4,.13)}}
+  if(cur){const from=[cur.px+(cx-cur.px)*cur.near,cur.py-14+(cy-cur.py+14)*cur.near];
+    if(mode==="near"&&cur.near>.5){for(const k of cur.needs){const o=by[k];stem(from,[o.px,o.py-14],"#6f9580",.34*cur.near*(o.px<W*.52?1:.12),1.3,.12)}}
+    if(mode==="answer")for(const o of T)if(o.mark==="found"||o.mark==="missed")stem([cur.px,cur.py-14],[o.px,o.py-14],o.mark==="found"?"#8fb09c":"#ef6f8e",.75,1.6,.1)}
+  for(const t of T){
+    const hue=t.score>=HELD?(clock/14*360+t.i*97)%360:null;
+    if(t.near<.98){const L=t.L*(t===hover||t.pick?1.14:1),co=Math.cos(t.ang),si=Math.sin(t.ang);
+      petal(t.px-co*L/2,t.py-15-si*L/2,t.ang,L,L*.19,t.text,t.kap,t.seed,t.L>95?8.5:7.5,t.pal,hue,t.a*(1-t.near),.09*(t.i%2?1:-1))}
+    if(t.near>.02)bloom(t,cx+(t.px-cx)*(1-t.near),cy+(t.py-cy)*(1-t.near),R*(.15+.85*t.near),hue);
+    const off=mode==="near"||mode==="past"&&(t.px>W*.48||t.score<HELD);
+    t.el.style.transform=`translate(${(t.px-t.el.offsetWidth/2).toFixed(1)}px,${(t.py+t.L*.2).toFixed(1)}px)`;
+    t.el.classList.toggle("gone",off);t.el.classList.toggle("off",!off&&t.a<.5);t.el.classList.toggle("lit",t===cur||(mode==="field"&&!matches&&hover&&hover.needs.includes(t.k))||!!(matches&&matches.has(t)));
+  }
+  tellNear();
+}
+function bloom(t,x,y,R,hue){
+  const F=t.petals||(t.petals=(()=>{const m=Math.max(...t.inner.map(f=>f.lines));
+    return t.inner.map((f,i)=>({f,i,ang:-1.9+i*2.39996,l:.46+.54*Math.sqrt(f.lines/m)})).sort((a,b)=>b.l-a.l)})());
+  const n=F.length,wid=n<4?.2:n<14?.16:.11;let area=0;for(const p of F)area+=p.l*p.l*wid*R*R*1.25;
+  const fs=Math.max(6.5,Math.min(13,Math.sqrt(area/2600/.67)));
+  petalAt=-1;if(mode==="near"&&t===cur&&mx>=0){const dx=mx-x,dy=my-y,d=Math.hypot(dx,dy);if(d>R*.08&&d<R*1.1){let bd=.5;for(const p of F){if(d>p.l*R*1.06)continue;
+      let e=Math.abs(((Math.atan2(dy,dx)-p.ang)%TAU+TAU*1.5)%TAU-Math.PI);if(e<bd){bd=e;petalAt=p.i}}}}
+  for(const p of F){const sway=Math.sin(clock*.3+p.i)*.03;
+    petal(x+Math.cos(p.ang+sway)*R*.05,y+Math.sin(p.ang+sway)*R*.05,p.ang+sway,p.l*R,p.l*R*wid,p.f.text,t.kap,t.seed+p.i*31,fs,t.pal,hue,(petalAt<0?.94:petalAt===p.i?1:.4)*t.near,.07)}
+  const f=petalAt>=0&&t.inner[petalAt];const k=f?f.file:"";
+  if($("cap").dataset.k!==k){$("cap").dataset.k=k;$("cap").replaceChildren(...(f?[el("b","",f.file),document.createTextNode("  "+(f.about||num(f.lines,"line","lines")))]:[document.createTextNode(num(t.inner.length,"petal, one for its one file.","petals, one for each file. Longer means more code."))]))}
+}
+function tellNear(){
+  const e=$("tell"),t=hover,on=t&&(mode==="field"||mode==="say")&&!matches;e.style.opacity=on?1:0;if(!on)return;
+  if(e.dataset.k!==t.k){e.dataset.k=t.k;e.replaceChildren(document.createTextNode(t.plain),el("span","",mode==="say"?"Touch it if you think it would move.":[t.leans.length?num(t.leans.length,"part leans","parts lean")+" on it.":"Nothing leans on it yet.",t.needs.length?t.needs.length<5?`It needs ${list(t.needs.map(say))}.`:`It needs ${t.needs.length} others, lit now.`:"It needs no other part.",t.score>=HELD?"You have grasped it.":""].join(" ")))}
+  const w=e.offsetWidth,h=e.offsetHeight;e.style.left=Math.max(16,Math.min(W-w-16,t.px-w/2))+"px";
+  const below=t.py+t.L*.2+30;e.style.top=(below+h<H-125?below:t.py-t.L*.55-h-14)+"px";
+}
+
+/* ---- the effects ---- */
+function show(){
+  $("low").style.display=mode==="field"?"flex":"none";$("ask").style.display=mode==="say"||mode==="answer"?"block":"none";
+  $("near").style.display=mode==="near"||mode==="past"?"block":"none";$("cap").style.display=mode==="near"?"block":"none";
+  const held=T.filter(t=>t.score>=HELD).length;
+  $("past").textContent=past.length?`${held} of ${T.length} grasped`:"nothing grasped yet";
+  $("still").textContent=still?"let it move":"hold it still";$("still").setAttribute("aria-pressed",still);
+}
+function clear(){for(const t of T){t.pick=false;t.mark="";t.el.className="n";t.el.removeAttribute("aria-pressed")}}
+function field(){const back=cur;mode="field";cur=null;clear();matches=null;$("q").value="";hello();show();if(back)back.el.focus({preventScroll:true});hover=null}
+function hello(){$("status").textContent=`${T.length} parts of kgirl, each drawn from its own code. Come near one, or type.`}
+function touch(t){
+  if(mode==="say"){if(t===cur)return;t.pick=!t.pick;t.el.classList.toggle("pick",t.pick);t.el.setAttribute("aria-pressed",t.pick);sayText();return}
+  come(t);
+}
+function come(t){mode="near";clear();cur=t;t.kap=Math.min(t.kap,.3);matches=null;hover=null;write(t);show();$("near").scrollTop=0;$("near").focus()}
+const act=(txt,fn,main)=>{const b=el("button","act"+(main?" main":""),txt);b.onclick=()=>fn(b);return b};
+const row=(...b)=>{const r=el("div","row");r.append(...b);return r};
+const names=a=>{const d=el("div","names");for(const k of a)d.append(act(say(k),()=>come(by[k])));return d};
+function bar(parts,whole){const b=el("div","bar"+(whole?" whole":""));for(let i=0;i<Math.min(parts,9);i++)b.append(el("i"));return b}
+async function copy(txt,b){const was=b.textContent;try{await navigator.clipboard.writeText(txt);b.textContent="copied"}catch{b.textContent="select the text and press Ctrl+C"}setTimeout(()=>b.textContent=was,1600)}
+
+function write(t){
+  const A=$("near"),p=past.filter(x=>x.k===t.k).pop(),known=p||seen[t.k],n=t.leans.length;A.replaceChildren();
+  A.append(el("h1","",say(t.k)),el("p","big",t.plain));if(t.held)A.append(el("p","quiet",t.held));
+  const three=el("div","three"),miss=p?p.missed.length+p.extra.length:0;
+  three.append(bar(1,1),el("span","",`What it is: ${num(t.inner.length,"file","files")}, ${t.lines.toLocaleString("en")} lines.`),
+    known?bar(miss+1,!miss):bar(3,0),el("span","",!known?"What would move with it: not looked at yet.":p?`What would move with it: you saw ${p.found.length} of ${n}`+(p.extra.length?`, and named ${p.extra.length} that wouldn't.`:"."):`What would move with it: ${num(n,"part","parts")}. You asked to be shown.`),
+    t.checks?bar(1,1):bar(4,0),el("span","",t.checks?`What holds it true: ${num(t.checks,"test sits","tests sit")} in files that use it.`:"What holds it true: no test uses it directly."));
+  A.append(three);
+  A.append(row(act(p?"Say again what would move":"I'll say what would move",()=>foretell(t),1),act("Just show me",()=>{seen[t.k]=1;keep("seen",seen);answer(t,null)}),act("Let go",field)));
+  if(t.needs.length)A.append(el("h2","","It needs"),names(t.needs));
+  if(known)A.append(el("h2","","These lean on it"),n?names(t.leans):el("p","","Nothing does. It could change and no other part would move."));
+  A.append(el("h2","","Inside it"));
+  for(const f of t.inner){const h=el("h3","",f.file+" ");h.append(el("span","",num(f.lines,"line","lines")));A.append(h);if(f.about)A.append(el("p","quiet",f.about));
+    if(f.does.length){const u=el("ul");for(const[d,w]of f.does){const l=el("li");l.append(el("code","",d));if(w)l.append(" "+w);u.append(l)}A.append(u)}}
+  if(t.own)A.append(el("h2","","In its own words"),el("pre","",t.own));
+  A.append(row(act("Copy everything here",b=>copy(A.innerText,b)),act("Let go",field)),
+    el("p","quiet",`Lives at ${t.path}. Gathered ${meta.at}. Connections are read from the import lines, so any made only while kgirl is running aren't counted.`));
+}
+function foretell(t){mode="say";clear();cur=t;hover=null;sayText();show();$("ask").querySelector("button").focus()}
+function sayText(){
+  const p=T.filter(t=>t.pick).map(t=>say(t.k)),A=$("ask"),had=document.activeElement&&A.contains(document.activeElement);
+  A.replaceChildren(el("p","",`If ${say(cur.k)} changed, what would move with it? `+(p.length?`You say ${list(p)}.`:"Touch every part you think would. If you think none, let it answer.")),
+    row(act("Let it answer",()=>answer(cur,new Set(T.filter(t=>t.pick).map(t=>t.k))),1),act("Just show me",()=>{seen[cur.k]=1;keep("seen",seen);answer(cur,null)}),act("Back",()=>come(cur))));
+  if(had)A.querySelector("button").focus();
+}
+function answer(t,picks){
+  const real=new Set(t.leans),A=$("ask");clear();mode="answer";cur=t;hover=null;let words;
+  const found=picks?[...picks].filter(k=>real.has(k)):[],extra=picks?[...picks].filter(k=>!real.has(k)):[],missed=t.leans.filter(k=>!picks||!picks.has(k));
+  for(const k of t.leans){by[k].mark=picks&&picks.has(k)||!picks?"found":"missed";by[k].el.classList.add(by[k].mark)}
+  for(const k of extra){by[k].mark="extra";by[k].el.classList.add("extra")}
+  const S=a=>list(a.map(say));
+  if(!picks)words=real.size?`${num(real.size,"part leans","parts lean")} on ${say(t.k)}: ${S(t.leans)}.`:`Nothing leans on ${say(t.k)}. It could change and no other part would move.`;
+  else{
+    const uni=new Set([...picks,...real]).size,score=uni?found.length/uni:1;
+    past.push({k:t.k,at:new Date().toISOString(),picked:[...picks],found,missed,extra,score});keep("foretold",past);t.score=Math.max(t.score,score);t.kap=score;
+    words=!real.size?(extra.length?`Nothing leans on ${say(t.k)}, so ${S(extra)} would stay as they are.`:`You saw it. Nothing leans on ${say(t.k)}.`)
+      :score===1?`You saw all of it. ${S(found)} would move.`
+      :[`You saw ${found.length} of ${real.size}.`,missed.length?`You missed ${S(missed)}.`:"",extra.length?`${S(extra)} wouldn't move.`:""].filter(Boolean).join(" ");
+    if(score>=HELD)words+=" It's yours now: it holds its colour.";
+  }
+  A.replaceChildren(el("p","",words),row(act("Come closer",()=>come(t),1),act("Say again",()=>foretell(t)),act("Let go",field)));show();A.querySelector("button").focus();
+}
+$("past").onclick=()=>{
+  mode="past";cur=null;matches=null;hover=null;const A=$("near");A.replaceChildren(el("h1","","What you've foretold"));
+  A.append(el("p","",past.length?"Every time you said what would move, and what did. Nothing here is ever rewritten.":"Go near something and say what would move if it changed. What you see truly keeps its colour, and it's written here."),row(act("Let go",field)));
+  for(const p of [...past].reverse()){if(!by[p.k])continue;A.append(el("h3","",say(p.k)+" "),el("p","",`${new Date(p.at).toLocaleString()}. You said ${p.picked.length?list(p.picked.map(say)):"nothing"}. `+(p.score===1?"All of it was so.":`Seen: ${p.found.length}. Missed: ${p.missed.length?list(p.missed.map(say)):"none"}. Wouldn't move: ${p.extra.length?list(p.extra.map(say)):"none"}.`)))}
+  clear();show();A.scrollTop=0;A.focus();
+};
+$("still").onclick=()=>{still=!still;show()};
+$("q").oninput=()=>{
+  const words=$("q").value.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>1&&!/^(the|and|that|what|it|is|my|to|of|a|for|where|which|how|does|do|in)$/.test(w));
+  if(!words.length){matches=null;hello();return}
+  const hit=T.map(t=>{const nm=say(t.k),pl=t.plain.toLowerCase(),deep=t.deep||(t.deep=(t.own+" "+t.inner.map(f=>f.file+" "+f.about+" "+f.does.map(d=>d[0]).join(" ")).join(" ")).toLowerCase());
+    let s=0;for(const w of words){const r=w.length>4?w.replace(/(ing|es|s|ed)$/,""):w;s+=nm===w?20:nm.startsWith(w)?9:nm.includes(r)?6:0;s+=new RegExp("\\b"+r).test(pl)?5:0;s+=deep.includes(r)?1:0}return[s,t]}).filter(h=>h[0]>0).sort((a,b)=>b[0]-a[0]);
+  const top=hit.filter(h=>h[0]>=Math.max(1,hit[0][0]*.34));matches=new Set(top.map(h=>h[1]));matches.first=top[0]&&top[0][1];
+  $("status").textContent=top.length?`${say(top[0][1].k)}: ${top[0][1].plain} ${top.length>1?`${num(top.length-1,"other answers","others answer")} too. `:""}Enter goes to it.`:"Nothing here answers to that.";
+};
+$("q").onkeydown=e=>{if(e.key==="Enter"&&matches&&matches.first)come(matches.first)};
+addEventListener("keydown",e=>{
+  if(e.key==="Escape"){if(mode==="say"||mode==="answer")come(cur);else field();return}
+  if(mode==="field"&&document.activeElement!==$("q")&&e.key.length===1&&e.key!==" "&&!e.ctrlKey&&!e.metaKey&&!e.altKey)$("q").focus();
+});
+addEventListener("pointermove",e=>{mx=e.clientX;my=e.clientY});
+c.onclick=()=>{if(mode==="near"&&petalAt>=0){const h=[...$("near").querySelectorAll("h3")][petalAt];h&&h.scrollIntoView({behavior:still?"auto":"smooth",block:"start"})}else if(mode==="near"&&mx<W*.5&&petalAt<0)field()};
+let rt;addEventListener("resize",()=>{clearTimeout(rt);rt=setTimeout(lay,120)});
+if(!T.length)$("status").textContent="kgirl.js is missing. Run: python3 gather.py";else{lay();hello();show();requestAnimationFrame(frame);{const t=by[decodeURIComponent(location.hash.slice(1))];if(t)come(t)}document.fonts&&document.fonts.ready.then(lay)}
+</script>
+</body>
+</html>

@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en" data-rgb="cycle">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="kgirl-token" content="__KGIRL_TOKEN__">
+<meta name="kgirl-human-nonce" content="__KGIRL_HUMAN_NONCE__">
+<meta name="color-scheme" content="dark">
+<title>kgirl Nexus Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%2309080c' d='M0 0h16v16H0z'/%3E%3Cpath fill='%23e9e4d8' d='M8 2l6 3v1H2V5zM2 13h12v1H2z'/%3E%3Cpath fill='%23ff5c72' d='M3 7h2v5H3z'/%3E%3Cpath fill='%234df0a0' d='M7 7h2v5H7z'/%3E%3Cpath fill='%236d9bff' d='M11 7h2v5h-2z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="rgb-line" aria-hidden="true"></div>
+<header id="topbar">
+  <button id="rail-toggle" class="btn ghost" aria-label="toggle navigation" aria-controls="rail" aria-expanded="false">≡</button>
+  <button id="kgirl-logo" class="wordmark" title="Atrium (Alt+0)">kgirl</button>
+  <button id="palette-open" class="omni" title="command line (Ctrl+K)"><span class="omni-p">›</span><span class="omni-t">jump to a view, run a tool, or ask</span><kbd>Ctrl K</kbd></button>
+  <span id="rules-badge" class="chip hidden">rules: on</span>
+  <button id="jobs-tray" class="tray" aria-expanded="false" title="recent jobs (Ctrl+J)">jobs
+    <span class="tray-n run"><b id="jobs-running">0</b> running</span>
+    <span class="tray-n err"><b id="jobs-failed">0</b> failed</span></button>
+  <button id="feed-toggle" class="btn ghost" title="live event feed">feed</button>
+  <button id="rgb-toggle" class="btn ghost" title="RGB lighting">rgb: cycle</button>
+  <button id="shortcuts-btn" class="btn ghost" title="keyboard shortcuts (?)">?</button>
+</header>
+
+<div id="sr-announce" class="sr-only" aria-live="polite" role="status"></div>
+<div id="code-restart" class="notice hidden" role="status">The code changed on disk. Restart the console to load it.</div>
+<div id="banners"></div>
+
+<section id="desk-strip" class="desk-strip" aria-label="Workspace Desk lanes">
+  <div id="desk-lanes" class="desk-lanes"></div>
+  <span id="desk-drift" class="chip verdict-no hidden" title="Active lanes or jobs report different commit SHAs">commit drift</span>
+  <div class="spacer"></div>
+  <span id="voice-indicator" class="chip voice-off" title="Shared Spine mic state">○ off</span>
+  <button id="voice-ptt-btn" class="btn ghost" type="button" title="Push-to-talk (does not auto-arm)">PTT</button>
+  <span id="voice-status" class="hint hidden"></span>
+  <button id="desk-approvals-btn" class="btn ghost" type="button">approvals (<span id="desk-approvals-count">0</span>)</button>
+  <button id="desk-caps-btn" class="btn ghost" type="button">capabilities</button>
+</section>
+
+<div id="voice-tierc-toast" class="voice-toast hidden" role="status" aria-live="polite">
+  <span id="voice-tierc-text"></span>
+  <button id="voice-tierc-cancel" class="btn ghost" type="button">cancel</button>
+</div>
+
+<div id="desk-caps-drawer" class="drawer hidden" aria-label="Contract capabilities">
+  <div class="drawer-head"><span>contract capabilities (verified / untested / broken / unavailable)</span>
+    <div class="row" style="margin:0"><button id="desk-caps-refresh" class="btn ghost">refresh</button>
+    <button id="desk-caps-close" class="btn ghost">close</button></div></div>
+  <div id="desk-caps-list"></div>
+</div>
+
+<div id="desk-approvals-drawer" class="drawer hidden" aria-label="Approval inbox">
+  <div class="drawer-head"><span>approval inbox (human-only, digest-bound)</span>
+    <div class="row" style="margin:0"><button id="desk-approvals-close" class="btn ghost">close</button></div></div>
+  <div id="desk-approvals-list"></div>
+</div>
+
+<div id="jobs-drawer" class="drawer hidden" aria-label="recent jobs">
+  <div class="drawer-head"><span>recent jobs</span>
+    <div class="row" style="margin:0"><button id="jobs-drawer-refresh" class="btn ghost">refresh</button>
+    <button id="jobs-drawer-close" class="btn ghost">close</button></div></div>
+  <div id="jobs-drawer-list"></div>
+</div>
+
+<div id="shell">
+  <nav id="rail" aria-label="views">
+    <div id="rail-decks"></div>
+    <div class="spacer"></div>
+    <div id="jobs-mini" aria-label="latest jobs"></div>
+  </nav>
+
+  <main id="main" tabindex="-1">
+    <!-- ATRIUM -->
+    <section id="view-atrium" class="view">
+      <pre id="temple" role="img" aria-label="live machine telemetry"></pre>
+      <form id="oracle" autocomplete="off">
+        <label for="oracle-q" class="sr-only">ask kgirl</label>
+        <span class="oracle-p" aria-hidden="true">›</span>
+        <input id="oracle-q" placeholder="what are we building?">
+        <button class="btn accent" type="submit">ask kgirl</button>
+        <button class="btn" type="button" id="oracle-engine">ask an engine</button>
+      </form>
+      <div class="split">
+        <div class="panel"><h2>services</h2><div id="atrium-services" class="ledger-list"></div></div>
+        <div class="panel"><h2>latest outputs</h2><div id="atrium-outputs" class="ledger-list"></div></div>
+      </div>
+      <div class="panel"><h2>the six decks</h2><div id="atrium-decks"></div></div>
+    </section>
+
+    <!-- ENGINES -->
+    <section id="view-engines" class="view">
+      <div class="side-layout">
+        <div class="eng-main">
+          <div class="view-head">
+            <select id="eng-backend" aria-label="engine"><option value="qwen4">Qwen4-35B-A3B</option></select>
+            <label class="hint inline"><input id="eng-context" type="checkbox" checked> keep context</label>
+            <label class="hint inline"><input id="eng-think" type="checkbox"> think first</label>
+            <div class="spacer"></div>
+            <button id="eng-copy" class="btn ghost">copy all</button>
+            <button id="eng-md" class="btn ghost">save .md</button>
+            <button id="eng-json" class="btn ghost">save .json</button>
+            <button id="eng-clear" class="btn ghost">clear</button>
+          </div>
+          <div id="eng-log" class="transcript"></div>
+          <div class="composer">
+            <textarea id="eng-input" rows="3" aria-label="prompt" placeholder="talk straight to a model: no tools, no memory (Enter sends, Shift+Enter for a new line)"></textarea>
+            <div class="composer-acts">
+              <button id="eng-send" class="btn accent">send</button>
+              <button id="eng-stop" class="btn hidden">stop</button>
+              <button id="eng-paste" class="btn ghost">paste</button>
+            </div>
+          </div>
+        </div>
+        <aside class="eng-side">
+          <div class="panel"><h2>last reply</h2><dl id="eng-kpis" class="kv"></dl></div>
+          <div class="panel"><h2>settings</h2>
+            <label class="field">system prompt<textarea id="eng-system" rows="5">You are kgirl, a crisp local engineering assistant running offline on the user's workstation.</textarea></label>
+            <label class="field">max tokens<input id="eng-max" type="number" min="16" max="4096" value="1024"></label>
+            <label class="field">temperature<input id="eng-temp" type="number" min="0" max="2" step="0.1" value="0.2"></label>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ARCHIVE -->
+    <section id="view-archive" class="view">
+      <div class="view-head">
+        <input id="arc-q" class="grow" placeholder="search every saved output" aria-label="search saved outputs">
+        <select id="arc-kind" aria-label="kind"><option value="all">all kinds</option></select>
+        <button id="arc-load" class="btn">search</button>
+        <button id="arc-export" class="btn ghost">export .json</button>
+      </div>
+      <p id="arc-meta" class="hint"></p>
+      <div class="reader">
+        <div id="arc-list" class="reader-list"></div>
+        <div class="reader-pane">
+          <div class="reader-head"><span id="arc-title">select an output</span><div class="spacer"></div>
+            <button id="arc-copy" class="btn ghost">copy</button>
+            <button id="arc-chat" class="btn ghost">send to engine</button>
+            <button id="arc-dl" class="btn ghost">download</button></div>
+          <pre id="arc-text" class="reader-text"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- COUNCIL -->
+    <section id="view-council" class="view">
+      <div class="view-head"><div id="cn-chips" class="chips"></div><div class="spacer"></div>
+        <button id="cn-refresh" class="btn">refresh</button></div>
+      <div class="split">
+        <div class="panel">
+          <h2>voice mixer</h2>
+          <div id="cn-voices" class="row" style="margin-top:0"></div>
+          <div id="cn-mix" class="mixer"></div>
+          <div class="row"><button id="cn-apply" class="btn accent">apply blend</button>
+            <button id="cn-session" class="btn">run a training session</button></div>
+          <p class="hint">Swapping a voice is instant and reversible. A training session updates the council's own LoRA weights and cannot be undone from here.</p>
+          <pre id="cn-out" class="render"></pre>
+        </div>
+        <div class="panel">
+          <h2>route a prompt</h2>
+          <textarea id="cn-prompt" rows="5" aria-label="prompt to route">The working copy was modified and LAST_VERIFY is STALE (no tests run since the edit). Decide the next workflow op.</textarea>
+          <div class="row"><label class="hint inline"><input id="cn-fuse" type="checkbox" checked> compare with Qwen4</label>
+            <button id="cn-route" class="btn accent">route</button></div>
+          <div id="cn-verdict"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Flash-1214 sidecar hotswap</h2>
+        <div id="f12-chips" class="chips"></div>
+        <div class="row">
+          <button id="f12-refresh" class="btn">refresh</button>
+          <button id="f12-swap-flash" class="btn accent">swap → flash1214-working-form-v1</button>
+          <button id="f12-swap-qwen" class="btn">swap → tauls-qwen4-mesh-v8</button>
+          <button id="f12-rollback" class="btn ghost">rollback</button>
+        </div>
+        <p class="hint">Uses the console launch token and isolated MatrixDB ledger. Production overlay hold remains active.</p>
+        <pre id="f12-out" class="render"></pre>
+      </div>
+    </section>
+
+    <!-- EVAL GATES -->
+    <section id="view-evals" class="view">
+      <div class="view-head"><div id="ev-soak" class="chips"></div><div class="spacer"></div>
+        <button id="ev-copy" class="btn ghost">copy table</button>
+        <button id="ev-refresh" class="btn">refresh</button></div>
+      <div class="panel"><h2>mesh progression</h2><div class="scroll-x"><table id="ev-table" class="traj-table"></table></div>
+        <p class="hint">✓ and ✗ mark the promotion gates written in the hand-off: OOD ≥ 0.85, ECE ≤ 0.08, paraphrase ≥ 110/120, G4 ρ ≤ 0.25, no high-confidence errors. A model is promoted only when all of them hold.</p></div>
+      <div class="panel"><h2>checks</h2><div id="ev-checks" class="row" style="margin-top:0"></div>
+        <pre id="ev-out" class="render"></pre></div>
+    </section>
+
+    <!-- PACKAGES -->
+    <section id="view-packages" class="view">
+      <div class="view-head"><span id="pk-repo" class="src"></span><div class="spacer"></div>
+        <button id="pk-refresh" class="btn">refresh</button></div>
+      <div id="pk-list"></div>
+    </section>
+
+    <!-- VAULTS -->
+    <section id="view-vaults" class="view">
+      <div id="va-roots" class="tiles"></div>
+      <div class="view-head">
+        <input id="va-q" class="grow" placeholder="search file names (* lists everything)" aria-label="search file names">
+        <button id="va-go" class="btn accent">search</button>
+      </div>
+      <p id="va-meta" class="hint">Read-only. Secrets, wallets and private paths are never listed or opened.</p>
+      <div class="reader">
+        <div id="va-list" class="reader-list"></div>
+        <div class="reader-pane">
+          <div class="reader-head"><span id="va-title">select a file</span><div class="spacer"></div>
+            <button id="va-copy" class="btn ghost">copy</button>
+            <button id="va-chat" class="btn ghost">send to engine</button>
+            <button id="va-dl" class="btn ghost">download</button></div>
+          <pre id="va-text" class="reader-text"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAT -->
+    <section id="view-chat" class="view">
+      <div class="view-head">
+        <select id="conv-select"></select>
+        <button id="conv-new" class="btn">new</button>
+        <div class="spacer"></div>
+        <button id="ws-diff" class="btn ghost">diff</button>
+        <button id="ws-undo" class="btn ghost">undo</button>
+        <button id="ws-auto" class="btn ghost">auto: off</button>
+        <button id="ws-verify" class="btn ghost">verifier</button>
+      </div>
+      <div id="transcript"></div>
+      <div id="apply-bar" class="apply-bar hidden">
+        <span>a verified diff is waiting</span>
+        <button id="apply-btn" class="btn accent">apply</button>
+        <button id="apply-dismiss" class="btn ghost">dismiss</button>
+      </div>
+      <div id="composer">
+        <textarea id="chat-input" rows="2" placeholder="talk to kgirl — it remembers, uses tools, and learns from your reactions"></textarea>
+        <button id="chat-send" class="btn accent">send</button>
+      </div>
+    </section>
+
+    <!-- SPECIALISTS -->
+    <section id="view-specialists" class="view">
+      <div class="panel">
+        <h2>dispatch a specialist swarm</h2>
+        <div class="form-grid">
+          <input id="task-goal" placeholder="goal — one precise change">
+          <select id="task-repo"></select>
+          <input id="task-verify" placeholder="verifier command (from the allowlist)">
+          <input id="task-size" type="number" min="1" max="8" placeholder="size (default: metabolism)">
+          <button id="task-run" class="btn accent">dispatch</button>
+        </div>
+        <p class="hint">sandboxed agents, one goal each · the verified diff is never applied without you</p>
+      </div>
+      <div id="task-result"></div>
+      <div class="panel"><h2>recent operations</h2><div id="jobs-list"></div></div>
+    </section>
+
+    <!-- MEMORY -->
+    <section id="view-memory" class="view">
+      <div class="view-head">
+        <input id="soup-q" placeholder="search memory">
+        <select id="soup-kind"><option value="">all kinds</option><option>fact</option><option>preference</option>
+          <option>abstraction</option><option>skill</option><option>trajectory</option><option>exemplar</option>
+          <option>episode</option><option>antipattern</option><option>note</option></select>
+        <select id="soup-status"><option value="">all statuses</option><option>active</option><option>staged</option><option>retired</option></select>
+        <button id="soup-refresh" class="btn">refresh</button>
+        <div class="spacer"></div>
+        <button id="ledger-toggle" class="btn ghost">ledger</button>
+      </div>
+      <div class="panel remember">
+        <input id="remember-text" placeholder="remember that …">
+        <select id="remember-kind"><option>fact</option><option>preference</option><option>abstraction</option></select>
+        <button id="remember-btn" class="btn">store</button>
+      </div>
+      <div class="panel hidden" id="rules-panel">
+        <h2>standing rules — in every chat prompt</h2>
+        <div id="rules-list"></div>
+        <p class="hint">read-only: the active preferences the rules check enforces · edit them with kgirl soup</p>
+      </div>
+      <div id="soup-list"></div>
+      <div id="ledger" class="hidden"></div>
+    </section>
+
+    <!-- ATLAS -->
+    <section id="view-atlas" class="view">
+      <div class="view-head">
+        <input id="atlas-q" placeholder="hybrid search — keyword + vector, every indexed repo">
+        <button id="atlas-search" class="btn accent">search</button>
+        <div class="spacer"></div>
+        <input id="index-spec" placeholder="repo name or URL to index">
+        <button id="index-btn" class="btn ghost">index</button>
+      </div>
+      <div class="panel">
+        <h2>one-shot ask (grounded in atlas + soup)</h2>
+        <div class="row" style="margin-top:0">
+          <input id="atlas-ask-q" style="flex:1" placeholder="ask a grounded question about your indexed repos (saved to jobs, not chat)">
+          <select id="atlas-ask-repo"><option value="">all repos</option></select>
+          <button id="atlas-ask-btn" class="btn accent">ask</button>
+        </div>
+        <div id="atlas-ask-result"></div>
+      </div>
+      <div id="repos-grid"></div>
+      <div id="atlas-results"></div>
+    </section>
+
+    <!-- FORGE -->
+    <section id="view-forge" class="view">
+      <div class="forge-grid">
+        <div class="panel">
+          <h2>spec → code</h2>
+          <textarea id="build-spec" rows="7" placeholder="a precise spec: behavior, edges, constraints"></textarea>
+          <div class="row"><input id="build-n" type="number" min="2" max="8" value="6" title="implementations sampled">
+            <button id="build-run" class="btn accent">build</button>
+            <button id="build-accept" class="btn ghost hidden">accept as exemplar</button></div>
+          <div id="build-result"></div>
+        </div>
+        <div class="panel">
+          <h2>long-form writing</h2>
+          <textarea id="write-brief" rows="7" placeholder="a brief: what to write, for whom, the point"></textarea>
+          <div class="row"><input id="write-words" type="number" value="800" title="words">
+            <button id="write-run" class="btn accent">write</button></div>
+          <div id="write-result"></div>
+          <div id="drafts-box" class="hidden"><h3>drafts</h3><div id="drafts-list"></div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>skills &amp; consolidation</h2>
+        <div class="row">
+          <button id="evolve-run" class="btn accent">evolve</button>
+          <button id="skills-forge" class="btn">forge skills</button>
+          <input id="skills-dir" placeholder="export directory">
+          <button id="skills-export" class="btn ghost">export SKILL.md</button>
+        </div>
+        <div id="evolve-result"></div>
+        <div id="skills-list"></div>
+      </div>
+    </section>
+
+    <!-- BUILDER -->
+    <section id="view-builder" class="view">
+      <div class="panel">
+        <h2>spec → code — the candidate matrix</h2>
+        <textarea id="builder-spec" rows="6" placeholder="a precise spec: behavior, edges, constraints"></textarea>
+        <div class="row"><input id="builder-n" type="number" min="2" max="8" value="6" title="implementations sampled">
+          <label class="hint"><input id="builder-io" type="checkbox"> allow file access</label>
+          <button id="builder-run" class="btn accent">build</button></div>
+        <p class="hint">read-only: tests first, several candidates, agreement selection — nothing is applied or accepted here</p>
+      </div>
+      <div id="builder-result"></div>
+    </section>
+
+    <!-- VITALS -->
+    <section id="view-vitals" class="view">
+      <div class="view-head"><h2>metabolism</h2><div class="spacer"></div>
+        <button id="vitals-refresh" class="btn">refresh</button></div>
+      <div id="vitals-grid"></div>
+      <div class="panel"><h2>GPU &amp; Ollama</h2>
+        <div class="view-head"><div id="gpu-chips" class="chips"></div><div class="spacer"></div>
+          <button id="gpu-refresh" class="btn ghost">refresh</button></div>
+        <div id="gpu-warnings"></div>
+        <div id="gpu-models"></div>
+        <p class="hint">read-only · flash attention + q8_0 KV cache · 24576 tokens is the most context that stays 100% on the GPU</p></div>
+      <div class="panel"><h2>health</h2>
+        <div class="view-head"><div id="doctor-chips" class="chips"></div><div class="spacer"></div>
+          <button id="doctor-refresh" class="btn ghost">check</button></div>
+        <div id="doctor-table"></div>
+        <p class="hint">read-only · the same checks as <code>kgirl doctor</code>, run in-process</p></div>
+      <div class="panel"><h2>swarm plan</h2><div id="plan-box"></div></div>
+      <div class="panel"><pre id="vitals-render" class="render"></pre></div>
+    </section>
+
+    <!-- MATRIX -->
+    <section id="view-matrix" class="view">
+      <div class="view-head"><h2>spatial matrix</h2><div id="matrix-stats" class="chips"></div>
+        <div class="spacer"></div><button id="matrix-refresh" class="btn">resample</button></div>
+      <div class="matrix-wrap">
+        <canvas id="matrix-canvas" width="900" height="560"></canvas>
+        <div id="matrix-legend"></div>
+      </div>
+      <div class="panel">
+        <div class="row"><input id="matrix-q" placeholder="query the matrix — coarse sign-bit pass, fine int8 pass">
+          <button id="matrix-search" class="btn accent">infer</button></div>
+        <div id="matrix-hits"></div>
+      </div>
+    </section>
+
+    <!-- HELIX -->
+    <section id="view-helix" class="view">
+      <div class="view-head">
+        <select id="helix-session" title="whose STATE"></select>
+        <button id="helix-refresh" class="btn">refresh</button>
+        <div id="helix-floor" class="chips"></div>
+        <div class="spacer"></div>
+        <button id="helix-verify" class="btn ghost">verify chains</button>
+      </div>
+      <div class="panel">
+        <h2>run a task within a budget of generated tokens</h2>
+        <div class="form-grid">
+          <input id="helix-task" placeholder="task — the question to answer">
+          <input id="helix-budget" type="number" min="300" value="4000" title="budget B (generated tokens)">
+          <input id="helix-critic" placeholder="critic model (optional, e.g. llama3.2:3b)">
+          <label class="hint"><input id="helix-lattice" type="checkbox"> two experts (lattice)</label>
+          <button id="helix-run" class="btn accent">run</button>
+        </div>
+        <p class="hint">experts → CRITIC → SYNTHESIST · code counts the tokens and keeps the STATE · a re-steer must quote its target</p>
+      </div>
+      <div id="helix-run-result"></div>
+      <div class="panel"><h2>STATE</h2><div id="helix-state"></div></div>
+      <div class="panel"><h2>history — every version with the diff that made it</h2><div id="helix-history"></div>
+        <div class="row"><input id="helix-diff-a" type="number" min="1" placeholder="v" title="from version">
+          <input id="helix-diff-b" type="number" min="1" placeholder="v" title="to version">
+          <button id="helix-diff" class="btn ghost">diff two versions</button></div></div>
+      <div class="panel"><h2>ingest a handoff — validated, fail-closed</h2>
+        <textarea id="helix-ingest-state" rows="5" spellcheck="false" placeholder='paste a STATE JSON handoff'></textarea>
+        <div class="row"><input id="helix-ingest-source" placeholder="source label (e.g. peer)">
+          <button id="helix-ingest" class="btn">ingest</button></div>
+        <div id="helix-ingest-result"></div></div>
+      <div class="panel"><h2>audit a transcript a model wrote on its own</h2>
+        <textarea id="helix-audit-text" rows="5" spellcheck="false" placeholder="paste a HELIX-9 flight log (self-reported ledger, vector, capsules)"></textarea>
+        <div class="row"><input id="helix-audit-external" type="number" min="0" placeholder="external tokens (optional)" title="the run's token count from the provider">
+          <button id="helix-audit" class="btn">audit</button></div>
+        <div id="helix-audit-result"></div></div>
+      <div class="panel hidden" id="helix-verify-panel"><h2>chain verification</h2><pre id="helix-verify-out" class="render"></pre></div>
+    </section>
+
+    <!-- HOLO -->
+    <section id="view-holo" class="view">
+      <div class="view-head"><h2>holo store</h2><div id="holo-stats" class="chips"></div>
+        <div class="spacer"></div>
+        <button id="holo-build" class="btn">build</button>
+        <button id="holo-refresh" class="btn ghost">refresh</button></div>
+      <div class="panel"><div id="holo-status"></div></div>
+      <div class="panel">
+        <div class="row"><input id="holo-q" placeholder="query the space — one embedding call, KGVM coarse-to-fine, provenance on every hit">
+          <input id="holo-k" type="number" min="1" max="50" value="8" title="hits">
+          <button id="holo-search" class="btn accent">infer</button></div>
+        <div id="holo-hits"></div>
+      </div>
+      <div class="panel"><h2>shared digests — one vector, several regions</h2>
+        <div class="row"><button id="holo-overlaps-btn" class="btn ghost">load shared digests</button>
+          <div id="holo-overlap-stats" class="chips"></div></div>
+        <div id="holo-overlaps"></div></div>
+      <div class="panel"><h2>ledger verification — every entity's hash chain</h2>
+        <div class="row"><button id="holo-verify-btn" class="btn ghost">verify chains</button>
+          <div id="holo-verify-stats" class="chips"></div></div>
+        <div id="holo-verify"></div></div>
+      <div class="panel"><h2>live holo events</h2><div id="holo-events"><div class="hint">holo.built · holo.query · holo.regulate appear here as they happen</div></div></div>
+    </section>
+
+    <!-- LANES -->
+    <section id="view-lanes" class="view">
+      <div class="view-head"><h2>agent lanes</h2>
+        <select id="lanes-project" title="porter project"></select>
+        <label class="hint"><input id="lanes-auto" type="checkbox" checked> auto</label>
+        <div class="spacer"></div>
+        <button id="lanes-refresh" class="btn">refresh</button></div>
+      <p class="hint">read-only window onto the shared porter ledger — every active session, its claims, and recent events</p>
+      <div id="lanes-sessions"></div>
+      <div class="panel"><h2>landing — display only</h2><div id="lanes-landing"></div></div>
+      <div class="panel"><h2>recent events</h2><div id="lanes-events"></div></div>
+    </section>
+
+    <!-- POCKET -->
+    <section id="view-pocket" class="view">
+      <div class="view-head"><h2>pocket node</h2><div id="pocket-node" class="chips"></div>
+        <div class="spacer"></div><button id="pocket-refresh" class="btn">refresh</button></div>
+      <p class="hint">read-only from kgirl-pocket's local state files and a local port check — the console never sends commands to the phone</p>
+      <div class="pocket-grid">
+        <div class="panel"><h2>last backup</h2><div id="pocket-backup"></div></div>
+        <div class="panel"><h2>restore drill</h2><div id="pocket-drill"></div></div>
+        <div class="panel"><h2>model benchmark</h2><div id="pocket-bench"></div></div>
+      </div>
+    </section>
+
+    <!-- RESCUE -->
+    <section id="view-rescue" class="view">
+      <div class="view-head"><h2>rescue scan</h2><div id="rescue-chips" class="chips"></div>
+        <label class="hint"><input id="rescue-auto" type="checkbox"> auto</label>
+        <div class="spacer"></div><button id="rescue-refresh" class="btn">refresh</button></div>
+      <p class="hint">read-only: feature-detects the rescue lane's CLI and runs only its scan --json mode — never record or commit</p>
+      <div id="rescue-table"></div>
+    </section>
+
+    <!-- SERVICES -->
+    <section id="view-services" class="view">
+      <div class="view-head"><input id="mcp-q" class="grow" placeholder="filter tools" aria-label="filter tools"><span id="mcp-count" class="hint"></span></div>
+      <div id="mcp-call" class="panel hidden">
+        <h2 id="mcp-call-name"></h2>
+        <p id="mcp-call-desc" class="hint"></p>
+        <div id="mcp-form" class="schema-form"></div>
+        <details class="explain"><summary>arguments as JSON</summary><textarea id="mcp-args" rows="6" spellcheck="false" aria-label="arguments as JSON">{}</textarea></details>
+        <div class="row"><button id="mcp-run" class="btn accent">call</button><button id="mcp-cancel" class="btn ghost">close</button></div>
+        <pre id="mcp-result" class="render"></pre>
+      </div>
+      <div id="mcp-list"></div>
+    </section>
+
+    <!-- REPO & SUBSYSTEMS (Phase H) -->
+    <section id="view-repo" class="view">
+      <div class="view-head">
+        <h2>whole-repo integration map &amp; labs</h2>
+        <div id="repo-chips" class="chips"></div>
+        <div class="spacer"></div>
+        <button id="repo-refresh" class="btn">refresh</button>
+      </div>
+      <div class="panel">
+        <div class="row" style="margin-top:0">
+          <input id="repo-q" style="flex:1;min-width:200px" placeholder="filter layers, packages, subsystems, tools, or actions…">
+          <div id="repo-layers" class="code-tabs" style="margin:0">
+            <button class="active" data-layer="">all</button>
+            <button data-layer="harness">harness</button>
+            <button data-layer="subsystems">scientific &amp; model</button>
+            <button data-layer="tools">bundled tools</button>
+            <button data-layer="support">support &amp; archival</button>
+          </div>
+        </div>
+        <p class="hint">every repo layer is classified honestly; subsystem actions run CPU-only as durable UI v2 jobs without interrupting training</p>
+      </div>
+      <div class="panel">
+        <h2>atlas architecture tools</h2>
+        <div class="row" style="margin-top:0">
+          <select id="repo-atlas-name"><option value="kgirl">kgirl</option></select>
+          <button id="repo-atlas-card" class="btn">architecture card</button>
+          <button id="repo-atlas-coupling" class="btn ghost">cross-repo coupling</button>
+          <input id="repo-blast-target" style="flex:1;min-width:180px" placeholder="blast radius target (file or symbol, e.g. src/kgirl/paths.py)">
+          <button id="repo-blast-btn" class="btn ghost">blast radius</button>
+        </div>
+        <div id="repo-atlas-out"></div>
+      </div>
+      <div id="repo-inspector" class="panel hidden">
+        <div class="view-head" style="margin-bottom:8px">
+          <h2 id="repo-inspector-title">inspector</h2>
+          <div class="spacer"></div>
+          <button id="repo-inspector-up" class="btn ghost">up</button>
+          <button id="repo-inspector-copy" class="btn ghost hidden">copy</button>
+          <button id="repo-inspector-close" class="btn ghost">close</button>
+        </div>
+        <div id="repo-inspector-meta" class="chips" style="margin-bottom:8px"></div>
+        <div id="repo-inspector-body"></div>
+      </div>
+      <div id="repo-list" class="repo-map-grid"></div>
+    </section>
+
+    <!-- CAPABILITIES & FREEDOM CONTEXT (Phase G) -->
+    <section id="view-capabilities" class="view">
+      <div class="view-head">
+        <h2>capabilities &amp; freedom context</h2>
+        <div id="caps-head-chips" class="chips"></div>
+        <div class="spacer"></div>
+        <button id="caps-refresh" class="btn">refresh</button>
+      </div>
+      <p class="hint">generated live from runtime probes — reports unavailable features honestly and never claims an uninstalled module is active</p>
+      <div id="caps-permissions" class="caps-grid"></div>
+      <div class="caps-grid">
+        <div class="panel"><h2>available surfaces</h2><div id="caps-surfaces"></div></div>
+        <div class="panel"><h2>runtime model routes</h2><div id="caps-routes"></div></div>
+      </div>
+      <div class="panel"><h2>hardware, GPU &amp; training-safe status</h2><div id="caps-hardware"></div></div>
+      <div class="panel"><h2>optional dependencies &amp; feature probes</h2><div id="caps-deps"></div></div>
+      <div class="panel"><h2>bundled standalone tools</h2><div id="caps-tools"></div></div>
+      <div class="panel"><h2>documentation &amp; plans (click to read)</h2><div id="caps-docs" class="chips"></div></div>
+      <div class="panel">
+        <details class="explain">
+          <summary>UI v2 job result-shape &amp; clipping audit</summary>
+          <div id="caps-audit"></div>
+        </details>
+      </div>
+    </section>
+
+    <!-- NEXUS, MODELS & EFL UNIFIED CONTROL DECK -->
+    <section id="view-nexus" class="view">
+      <div class="view-head">
+        <h2>nexus · models · EFL v2.0</h2>
+        <div id="nexus-head-chips" class="chips"></div>
+        <div class="spacer"></div>
+        <button id="nexus-refresh" class="btn">refresh</button>
+      </div>
+      <div class="panel">
+        <h2>models, weights &amp; quant hot-swap</h2>
+        <div id="nexus-situations" class="chips" style="margin-bottom:10px"></div>
+        <div class="form-grid">
+          <select id="nexus-role">
+            <option value="chat">role: chat</option>
+            <option value="smith">role: smith</option>
+            <option value="build">role: build</option>
+            <option value="jev">role: jev</option>
+            <option value="all">role: all</option>
+          </select>
+          <input id="nexus-model-input" placeholder="model (e.g. qwen2.5-coder:7b)">
+          <input id="nexus-weights-input" placeholder="weights (e.g. active or runs/tauls/...)">
+          <input id="nexus-quant-input" placeholder="quant (int8_outlier|dense|int4_outlier|Q8_0)">
+          <button id="nexus-model-apply" class="btn accent">switch</button>
+          <button id="nexus-model-reset" class="btn ghost">reset</button>
+        </div>
+        <pre id="nexus-models-text" class="render" style="margin-top:10px;max-height:240px;overflow:auto"></pre>
+      </div>
+      <div class="panel">
+        <h2>nexus cockpit &amp; System-1/2 intuitive reasoning</h2>
+        <div id="nexus-status-chips" class="chips" style="margin-bottom:10px"></div>
+        <div class="form-grid">
+          <input id="nexus-reason-goal" placeholder="goal for System-1/2 reasoning + EFL memory coherence + dead-end check">
+          <button id="nexus-reason-btn" class="btn accent">reason</button>
+          <button id="nexus-traj-btn" class="btn ghost">audit trajectories</button>
+          <button id="nexus-status-job-btn" class="btn ghost">full cockpit job</button>
+          <button id="nexus-learn-dry" class="btn ghost">preview self-learning</button>
+          <button id="nexus-learn" class="btn">run self-learning</button>
+          <button id="nexus-checkpoint" class="btn ghost">checkpoint stores</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>EFL v2.0 verifier &amp; cross-trajectory research registry</h2>
+        <div class="form-grid" style="margin-bottom:10px">
+          <input id="nexus-efl-q" placeholder="search trajectories, invariants, dead ends (e.g. tauls, iwme, efl, vessel)">
+          <button id="nexus-efl-search" class="btn">search</button>
+          <button id="nexus-efl-verify" class="btn accent">verify E01–E12</button>
+          <button id="nexus-efl-coherence" class="btn ghost">coherence demo</button>
+        </div>
+        <div id="nexus-efl-list" class="repo-map-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="feed" class="hidden">
+    <div class="feed-head"><span>live</span><input id="feed-filter" placeholder="filter"><button id="feed-pause" class="btn ghost">pause</button></div>
+    <div id="feed-list"></div>
+  </aside>
+</div>
+
+<div id="approval" class="modal hidden">
+  <div class="modal-card">
+    <h3 id="approval-q"></h3>
+    <div id="approval-meta" class="chips" style="margin-bottom:8px"></div>
+    <pre id="approval-detail" class="render"></pre>
+    <div class="row"><button id="approval-yes" class="btn accent">allow</button><button id="approval-no" class="btn">refuse</button></div>
+  </div>
+</div>
+
+<div id="source-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="source-title">
+  <div class="modal-card wide">
+    <div class="view-head" style="margin-bottom:8px">
+      <h3 id="source-title" style="margin:0"></h3>
+      <div class="spacer"></div>
+      <button id="source-copy" class="btn ghost">copy</button>
+      <button id="source-expand" class="btn ghost">expand</button>
+      <button id="source-close" class="btn">close</button>
+    </div>
+    <pre id="source-text" class="render"></pre>
+  </div>
+</div>
+
+<div id="job-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="job-modal-title">
+  <div class="modal-card wide job-modal-card">
+    <div class="view-head" style="margin-bottom:8px">
+      <span id="job-modal-kind" class="chip"></span>
+      <h3 id="job-modal-title" style="margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></h3>
+      <span id="job-modal-status" class="chip"></span>
+      <button id="job-modal-close" class="btn">close</button>
+    </div>
+    <div id="job-modal-meta" class="chips" style="margin-bottom:10px"></div>
+    <div class="row" style="margin-top:0;margin-bottom:10px">
+      <div id="job-modal-tabs" class="code-tabs" style="margin:0">
+        <button class="active" data-tab="formatted">formatted</button>
+        <button data-tab="raw">raw</button>
+        <button data-tab="diffs">diffs</button>
+        <button data-tab="json">json</button>
+        <button data-tab="events">events</button>
+      </div>
+      <div class="spacer"></div>
+      <button id="job-modal-copy" class="btn ghost">copy</button>
+      <button id="job-modal-download" class="btn ghost">download</button>
+      <button id="job-modal-open-chat" class="btn ghost hidden">open in chat</button>
+      <button id="job-modal-load-events" class="btn ghost hidden">load all events</button>
+      <button id="job-modal-cancel" class="btn ghost hidden">cancel</button>
+    </div>
+    <div id="job-modal-error" class="conflict hidden"></div>
+    <div id="job-modal-trunc" class="trunc-bar hidden"></div>
+    <div id="job-modal-body" class="job-detail-body"></div>
+  </div>
+</div>
+
+<div id="shortcuts-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+  <div class="modal-card">
+    <div class="view-head" style="margin-bottom:10px">
+      <h3 id="shortcuts-title" style="margin:0">keyboard shortcuts (shared UI v2 keymap)</h3>
+      <div class="spacer"></div>
+      <button id="shortcuts-close" class="btn">close</button>
+    </div>
+    <p class="hint" style="margin-top:0;margin-bottom:10px">text editors own ordinary typing, Enter, Shift+Enter, Ctrl+C, and Ctrl+V · Escape never hides approval modals</p>
+    <div id="shortcuts-list"></div>
+  </div>
+</div>
+
+<div id="palette" class="modal hidden" role="dialog" aria-modal="true" aria-label="command line">
+  <div class="palette-card">
+    <div class="palette-in"><span aria-hidden="true">›</span><input id="palette-q" placeholder="jump, run, or ask" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false"></div>
+    <div id="palette-list" role="listbox"></div>
+    <div class="palette-foot"><span>↑↓ choose</span><span>Enter run</span><span>Esc close</span></div>
+  </div>
+</div>
+
+<div id="line-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="line-title">
+  <form class="modal-card" id="line-form">
+    <h3 id="line-title"></h3><p id="line-text" class="hint"></p>
+    <input id="line-input" class="wide-in">
+    <div class="row"><button class="btn accent" type="submit" id="line-ok">ok</button><button class="btn" type="button" id="line-cancel">cancel</button></div>
+  </form>
+</div>
+
+<footer id="statusline">
+  <div id="conn" class="conn" title="live event stream"><span class="dot"></span><span id="conn-text">connecting</span></div>
+  <div id="sl-services" class="sl-group"></div>
+  <div id="route-chips" class="chips"></div>
+  <div class="spacer"></div>
+  <div id="sl-tele" class="sl-group"></div>
+  <div id="ws-badge" class="badge" title="workspace"></div>
+</footer>
+
+<div id="toast" class="hidden" role="status"></div>
+<script src="/static/app.js"></script>
+<script src="/static/deck.js"></script>
+</body>
+</html>

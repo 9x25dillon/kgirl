@@ -17,6 +17,7 @@ successes (staged RSI; see soup.curator).
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -24,16 +25,26 @@ import shutil
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
 from ..atlas.store import SKIP_DIRS
+from ..llm.schemas import JEV_STEP
 from ..soup import Curator, Recall, Soup
 from ..util import clip, sha1
 from .agent import PROMPT_CAP, Jev, JevConfig, Step, Trajectory
-from .code_env import CodeEnvironment
+from .code_env import CodeEnvironment, open_token_budget
 from .intuition import Intuition
+from .risk import diff_lines, lint_diff, parse_test_count, test_count_regressed
+
+
+def _accepts_format(fn: Callable) -> bool:
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return "format" in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
 
 # llm(role, system, prompt, max_tokens, temperature) -> text
 LLMCall = Callable[[str, str, str, int, float], str]
@@ -93,6 +104,9 @@ class SwarmResult:
                          f"verified={t.verified} steps={len(t.steps)} llm={t.llm_calls} "
                          f"intuition={t.intuition_steps}{'!' if t.surprised else ''} ~{t.prompt_tokens}tok "
                          f"{t.elapsed:.1f}s  {t.ops_signature()}")
+            if t.intuition_considered or t.routines_used or t.routines_failed:
+                lines.append(f"    routines: considered in {len(t.intuition_considered)} decision(s); "
+                             f"replayed={sorted(set(t.routines_used))}; failed={sorted(set(t.routines_failed))}")
         if self.winner:
             lines.append(f"accepted: {self.winner.summary}")
             if self.winner.diff:
@@ -105,7 +119,8 @@ class SwarmResult:
             lines.append("soup: " + ", ".join(f"#{i} {s}" for i, s in self.proposals))
         for i, s in self.proposals:
             if s == "staged trajectory":
-                lines.append(f"trajectory #{i} came from {self.origin}: it is recalled, replayed and forged only after "
+                where = f"came from {self.origin}" if self.origin else "is staged"
+                lines.append(f"trajectory #{i} {where}: it is recalled, replayed and forged only after "
                              f"a person runs `python -m kgirl.harness soup promote {i}`")
         if self.applied:
             lines.append("applied to repo: " + ", ".join(self.applied))
@@ -119,6 +134,7 @@ class Swarm:
                  blast: Callable[[str, str], str] | None = None, config: SwarmConfig | None = None,
                  emit: Emit | None = None):
         self.llm = llm
+        self._llm_format = _accepts_format(llm)
         self.soup = soup
         self.curator = curator or Curator(soup)
         self.blast = blast
@@ -169,13 +185,18 @@ class Swarm:
                 seen[0] = len(smith_log)
                 self._on_step(jid, s)
 
+            jev_model = os.environ.get("KGIRL_JEV_MODEL", "qwen2.5-coder:1.5b")
+            open_tokens = open_token_budget(jev_model, cfg.jev.open_tokens)
+            jev_cfg = replace(cfg.jev, open_tokens=open_tokens)
             env = CodeEnvironment(
                 ws, goal, smith=self._smith(temp, smith_log), verify_cmd=verify_cmd, memory_text=memory_text,
-                blast=(lambda p: self.blast(repo_name, p)) if self.blast else None, seed_paths=seeds)
-            jev = Jev(env, self._decider(temp), memory_text, cfg.jev, on_step=on_step,
+                blast=(lambda p: self.blast(repo_name, p)) if self.blast else None, seed_paths=seeds,
+                open_tokens=open_tokens)
+            jev = Jev(env, self._decider(temp), memory_text, jev_cfg, on_step=on_step,
                       intuition=intuition if i < n_intuitive else None)
             self.emit("jev.spawn", {"jev": jev.id, "temperature": temp, "memory": [f.id for f in frags]})
             traj = jev.run(goal, cancel)
+            traj.opened_context = env.opened_context()
             traj.smith_calls = smith_log
             traj.recalled = [f.id for f in frags]
             traj.workspace = str(ws)
@@ -183,20 +204,28 @@ class Swarm:
             if traj.outcome == "done":
                 if verify_cmd:
                     code, out = env.verify()
-                    traj.verified, traj.verify_output = code == 0, out
+                    reg = test_count_regressed(parse_test_count(out), env.baseline_test_count) if code == 0 else None
+                    if code == 0 and reg is not None:
+                        traj.verified = False
+                        traj.verify_output = f"{out}\n[rejected: {reg}]"
+                    else:
+                        traj.verified, traj.verify_output = code == 0, out
                 else:
                     traj.verified = None if cfg.allow_unverified else False
                     traj.verify_output = "no verifier" + ("" if cfg.allow_unverified else "; unverified DONE rejected")
             traj.diff = env.diff()
             traj.edited = env.edited()
+            traj.risk_flags = lint_diff(traj.edited, goal)
             accepted = traj.outcome == "done" and (traj.verified is True or
                                                    (traj.verified is None and cfg.allow_unverified))
-            if accepted and traj.diff and cfg.stop_on_first_success:
+            if accepted and traj.diff and not traj.risk_flags and cfg.stop_on_first_success:
                 cancel.set()
             self.emit("jev.done", {"jev": traj.jev_id, "outcome": traj.outcome, "verified": traj.verified,
                                    "steps": len(traj.steps), "tokens": traj.prompt_tokens,
                                    "llm_calls": traj.llm_calls, "intuition_steps": traj.intuition_steps,
-                                   "surprised": traj.surprised, "elapsed": round(traj.elapsed, 3)})
+                                   "surprised": traj.surprised, "risk_flags": traj.risk_flags,
+                                   "intuition_trace": traj.intuition_trace(),
+                                   "elapsed": round(traj.elapsed, 3)})
             return traj
 
         try:
@@ -209,7 +238,7 @@ class Swarm:
                         results.append(traj)
             accepted = [t for t in results if t.outcome == "done" and t.diff and
                         (t.verified is True or (t.verified is None and cfg.allow_unverified))]
-            winner = min(accepted, key=lambda t: (len(t.steps), t.prompt_tokens), default=None)
+            winner = select_winner(accepted)
             results.sort(key=lambda t: t.variant.get("slice", 0))
             res = SwarmResult(goal, winner, results, recall, origin=origin, unspawned=unspawned)
             for t in results:
@@ -230,6 +259,10 @@ class Swarm:
 
     def _decider(self, temperature: float):
         max_tokens = self.config.jev.decision_tokens
+        if self._llm_format:
+            def decide(system: str, prompt: str, *, format: dict | None = None) -> str:
+                return self.llm("jev", system, prompt, max_tokens, temperature, format=format or JEV_STEP)
+            return decide
         return lambda system, prompt: self.llm("jev", system, prompt, max_tokens, temperature)
 
     def _smith(self, temperature: float, log: list[dict] | None = None):
@@ -249,30 +282,36 @@ class Swarm:
 
     def _on_step(self, jev_id: str, step: Step) -> None:
         self.emit("jev.step", {"jev": jev_id, "n": step.n, "op": step.op, "target": step.target,
-                               "ok": step.ok, "ms": round(step.ms, 1)})
+                               "ok": step.ok, "ms": round(step.ms, 1), "source": step.source,
+                               "routine_ids": list(step.routine_ids),
+                               "intuition_confidence": step.intuition_confidence})
 
     # ------------------------------------------------------------------ learning
 
     def _learn(self, res: SwarmResult, repo_name: str, verify_cmd: list[str] | None,
                origin: str | None = None) -> None:
         w = res.winner
-        if w is None:
-            ids = sorted({i for t in res.trajectories for i in t.recalled})
-            self.soup.credit(ids, success=False, weight=0.5)
-            return
-        self.soup.credit(w.recalled, success=True)
-        losers = {i for t in res.trajectories if t is not w and t.outcome not in ("cancelled",)
-                  for i in t.recalled} - set(w.recalled)
-        self.soup.credit(sorted(losers), success=False, weight=0.5)
-        # intuition: routines that carried the winner earn utility; routines that surprised an agent lose it
-        self.soup.credit(sorted(set(w.routines_used)), success=True)
-        misled = {r for t in res.trajectories if t.surprised for r in t.routines_used} - set(w.routines_used)
+        # Attribute surprise to the failed step, even when the model later recovers.
+        # One routine gets at most one outcome per swarm; observed failure takes precedence.
+        routine_ids = {r for t in res.trajectories for r in (*t.routines_used, *t.routines_failed) if r > 0}
+        misled = {r for t in res.trajectories for r in t.routines_failed if r > 0}
         self.soup.credit(sorted(misled), success=False, weight=0.5)
+        if w is None:
+            ids = {i for t in res.trajectories if t.outcome != "cancelled" for i in t.recalled}
+            self.soup.credit(sorted(ids - routine_ids), success=False, weight=0.5)
+            return
+        self.soup.credit(sorted(set(w.recalled) - routine_ids), success=True)
+        losers = {i for t in res.trajectories if t is not w and t.outcome != "cancelled"
+                  for i in t.recalled} - set(w.recalled) - routine_ids
+        self.soup.credit(sorted(losers), success=False, weight=0.5)
+        self.soup.credit(sorted({r for r in w.routines_used if r > 0} - misled), success=True)
 
         files = sorted(w.edited)
         record = {"goal": w.goal, "ops": w.ops_signature(), "files": files, "summary": w.summary,
                   "verify": verify_cmd, "diff": w.diff[:20000], "memory": w.recalled, "steps": w.routine(),
                   "llm_calls": w.llm_calls, "intuition_steps": w.intuition_steps, "jev": w.jev_id,
+                  "routines_used": sorted(set(w.routines_used)), "routines_failed": sorted(set(w.routines_failed)),
+                  "intuition_trace": w.intuition_trace(),
                   "origin": origin,
                   # decision log (log_version 1): what a fine-tuned Jev or smith model would learn from
                   "log_version": 1, "temperature": w.variant.get("temperature"),
@@ -282,8 +321,8 @@ class Swarm:
         tid = self.soup.add(
             f"Solved '{clip(w.goal, 120)}' in {len(w.steps)} steps by editing {', '.join(files) or '-'}: "
             f"{clip(w.summary, 160)}", kind="trajectory", tags=",".join(files), source=source,
-            scope=repo_name, status="staged" if origin else "active", data=json.dumps(record))
-        res.proposals.append((tid, "staged trajectory" if origin else "trajectory"))
+            scope=repo_name, status="staged", data=json.dumps(record))
+        res.proposals.append((tid, "staged trajectory"))
         for rule in self._distill(w, res, files, verify_cmd):
             fid, status = self.curator.propose(rule, kind="abstraction", tags=",".join(files), source=source,
                                                scope=repo_name)
@@ -296,9 +335,10 @@ class Swarm:
 
     def _distill(self, w: Trajectory, res: SwarmResult, files: list[str], verify_cmd: list[str] | None) -> list[str]:
         failed = [f"{t.outcome}: {t.ops_signature()}" for t in res.trajectories if t is not w and t.steps]
+        opened = f"OPENED FILES:\n{clip(w.opened_context, 1500)}\n" if w.opened_context else ""
         prompt = (f"TASK: {w.goal}\nWINNING OPS: {w.ops_signature()}\nFILES CHANGED: {', '.join(files)}\n"
                   f"SUMMARY: {w.summary}\nVERIFIED BY: {' '.join(verify_cmd or []) or 'n/a'}\n"
-                  f"DIFF:\n{clip(w.diff, 2500)}\n" + ("FAILED ATTEMPTS:\n" + "\n".join(failed) if failed else ""))
+                  f"{opened}DIFF:\n{clip(w.diff, 2500)}\n" + ("FAILED ATTEMPTS:\n" + "\n".join(failed) if failed else ""))
         try:
             text = self.llm("scout", DISTILL_SYSTEM, prompt, 300, 0.2)
             rules = [ln.strip(" -*•\t0123456789.") for ln in text.splitlines()]
@@ -334,18 +374,71 @@ class Swarm:
         return dest
 
     def _apply(self, res: SwarmResult, repo: Path) -> None:
-        for path, (orig, new) in sorted(res.winner.edited.items()):
-            target = repo / path
-            try:
-                current = target.read_text(encoding="utf-8")
-            except OSError:
-                res.conflicts.append(path)
-                continue
-            if current != orig:
-                res.conflicts.append(path)
-                continue
-            target.write_text(new, encoding="utf-8")
-            res.applied.append(path)
+        applied, conflicts = apply_edits(res.winner.edited, repo)
+        res.applied.extend(applied)
+        res.conflicts.extend(conflicts)
+
+
+def select_winner(candidates: list[Trajectory]) -> Trajectory | None:
+    """Choose the best accepted trajectory deterministically (zero LLM):
+    (len(risk_flags), -agreement, diff_lines, len(steps), prompt_tokens).
+
+    `agreement` counts how many accepted candidates touched the exact same set of files
+    with the same verify outcome.
+    """
+    if not candidates:
+        return None
+    agreement: dict[tuple[frozenset[str], bool | None], int] = {}
+    for t in candidates:
+        key = (frozenset(t.edited.keys()), t.verified)
+        agreement[key] = agreement.get(key, 0) + 1
+
+    def rank(t: Trajectory) -> tuple[int, int, int, int, int]:
+        key = (frozenset(t.edited.keys()), t.verified)
+        return (len(t.risk_flags), -agreement[key], diff_lines(t.diff), len(t.steps), t.prompt_tokens)
+
+    return min(candidates, key=rank)
+
+
+def promote_trajectories(res: SwarmResult, soup: Soup) -> list[int]:
+    """Promote this run's staged trajectory rows to `active` after human acceptance (e.g., `--apply`).
+    Returns the promoted fragment ids; calling it again on already-active rows is a no-op.
+    """
+    promoted: list[int] = []
+    if res is None:
+        return promoted
+    for fid, how in getattr(res, "proposals", ()):
+        frag = soup.get(fid)
+        if frag is None or frag.status != "staged":
+            continue
+        if how == "staged trajectory" or frag.kind == "trajectory":
+            soup.set_status(fid, "active", "promoted after apply")
+            soup.credit([fid], success=True)
+            promoted.append(fid)
+    return promoted
+
+
+def apply_edits(edited: dict[str, tuple[str, str]], repo: Path) -> tuple[list[str], list[str]]:
+    """Write a winner's edits (path -> (original, new)) into the real repo. Returns (applied, conflicts).
+
+    A file that no longer matches the text the agent started from is left alone and reported as a conflict.
+    Also used by the chat's /apply, where the person accepts a swarm's diff after reading it.
+    """
+    applied: list[str] = []
+    conflicts: list[str] = []
+    for path, (orig, new) in sorted(edited.items()):
+        target = repo / path
+        try:
+            current = target.read_text(encoding="utf-8")
+        except OSError:
+            conflicts.append(path)
+            continue
+        if current != orig:
+            conflicts.append(path)
+            continue
+        target.write_text(new, encoding="utf-8")
+        applied.append(path)
+    return applied, conflicts
 
 
 def _slice(recall: Recall | None, i: int, n: int, budget: int):

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opens the comprehendor in a window of its own. Changes nothing in kgirl.
+here=$(cd "$(dirname "$0")" && pwd)
+exec chromium --app="file://$here/index.html" --start-maximized

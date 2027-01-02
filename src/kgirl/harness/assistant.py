@@ -75,9 +75,12 @@ class Assistant:
         self.router = router or Router.from_env()
         self.swarm_config = swarm_config or SwarmConfig()
         self.retriever = None
-        if os.environ.get("KGIRL_CHUNKS_DB"):  # opt-in; needs numpy, see atlas/retrieval.py
+        try:  # hybrid retrieval needs numpy (see atlas/retrieval.py); without it, or without an index, symbols only
             from .atlas.retrieval import Retriever
-            self.retriever = Retriever.from_env()
+            # Env set by the caller wins; otherwise <home>/chunks/all/all-repos.{db,kgvm} turns it on by itself.
+            self.retriever = Retriever.from_env(self.home)
+        except Exception:  # noqa: BLE001 - a missing or damaged index must not stop the assistant starting
+            self.retriever = None
         self._register()
 
     def _register(self) -> None:
@@ -89,7 +92,7 @@ class Assistant:
         b.serve("soup.recall", lambda p: self.soup.recall(p["q"], p.get("budget", 400), scope=p.get("scope")),
                 "soup")
         if self.retriever:
-            b.serve("atlas.chunks", lambda p: self.retriever.search(p["q"], p.get("limit", 8)), "atlas")
+            b.serve("atlas.chunks", lambda p: self.retriever.search(p["q"], p.get("limit", 8), p.get("repo")), "atlas")
 
     # ------------------------------------------------------------------ model access
 
@@ -138,7 +141,7 @@ class Assistant:
         parts, cites, used = [], [], 0
         code_hits = [h for h in hits if h.kind != "section"]
         if self.retriever:
-            for c in self.bus.request("atlas.chunks", {"q": question}, "assistant"):
+            for c in self.bus.request("atlas.chunks", {"q": question, "repo": repo}, "assistant"):
                 if repo and c.repo != repo:
                     continue
                 block = f"### {c.cite()}  {c.symbol}\n{c.text}"

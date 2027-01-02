@@ -25,11 +25,28 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from ...access_rules import command_denial, restricted_path
 from ..atlas.parse import detect_language, extract
 from ..atlas.store import SKIP_DIRS, MAX_BYTES
-from ..util import clip, search_terms, split_identifier
+from ..util import clip, estimate_tokens, search_terms, split_identifier
 from .env import ActionResult, Element, Observation
 from .ops import Decision, OpSpec
+from .risk import parse_test_count, test_count_regressed
+
+from ..llm.profiles import model_profile as _model_profile
+
+DEFAULT_OPEN_TOKENS = 1500
+MAX_OPENED_FILES = 3
+
+
+def open_token_budget(model: str | None = None, default: int = DEFAULT_OPEN_TOKENS) -> int:
+    """Token budget for an OPEN window, bounded to one quarter of `model_profile(model).num_ctx`."""
+    if not model:
+        return default
+    ctx = _model_profile(model).num_ctx
+    if not ctx:
+        return default
+    return max(256, min(default, ctx // 4))
 
 _SECRET_ENV = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", re.I)  # kept out of verifier envs
 
@@ -53,10 +70,71 @@ _FENCE = re.compile(r"```[^\n]*\n(.*?)\n?```", re.S)
 MIN_REWRITE_SHARED = 2                # non-blank region lines a fenced rewrite must repeat to count as one
 MIN_REWRITE_OVERLAP = 0.5             # share of the replaced span's non-blank lines it must keep
 _TRACE = re.compile(r'File "([^"]+)", line (\d+)')
-_TEST_PATH = re.compile(r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.[^/]*$)")
+_PYTEST_TRACE = re.compile(r"(?:^|\s)([^\s:\"\']+?\.py):(\d+):")
+_TEST_PATH = re.compile(
+    r"(^|/)(tests?/|test_[^/]*$|[^/]*_test\.[^/]*$|conftest\.py$|fixtures?[^/]*\.[^/]*$)",
+    re.I,
+)
 BRIEFING_CHARS = 1200                 # tail of the verifier's output kept for the agent and the smith
 MAX_SITES = 4                         # traceback locations promoted to the top of the table
 MAX_SITE_SPAN = 40                    # lines of a large enclosing symbol kept around a traceback location
+
+
+def extract_traceback_sites(out: str, root: Path) -> list[tuple[str, int]]:
+    """Extract workspace `(rel_path, line)` failure targets from Python and pytest tracebacks, innermost first."""
+    matches: list[tuple[int, str, int]] = []
+    for pat in (_TRACE, _PYTEST_TRACE):
+        for m in pat.finditer(out or ""):
+            matches.append((m.start(), m.group(1), int(m.group(2))))
+    matches.sort(key=lambda item: item[0])
+    sites: list[tuple[str, int]] = []
+    root_resolved = root.resolve()
+    for _, raw_path, line in reversed(matches):
+        p = Path(raw_path)
+        full = (p if p.is_absolute() else root_resolved / p).resolve()
+        if root_resolved in full.parents and full.is_file():
+            site = (full.relative_to(root_resolved).as_posix(), max(1, line))
+            if site not in sites:
+                sites.append(site)
+    return sites
+
+
+def _window_for_tokens(lines: list[str], line: int, end: int, budget_tokens: int) -> tuple[int, int]:
+    """Return 1-based inclusive `(lo, hi)` lines around `[line, end]` fitting `budget_tokens`."""
+    total = len(lines)
+    if total == 0:
+        return 1, 0
+    budget = max(64, budget_tokens)
+    lo = max(1, min(line, total))
+    hi = max(lo, min(max(end, line), total))
+
+    def cost(idx: int) -> int:
+        return max(1, estimate_tokens(f"{idx:>5} {lines[idx - 1]}\n"))
+
+    # If the target span alone exceeds budget, shrink around `line` first.
+    used = sum(cost(i) for i in range(lo, hi + 1))
+    if used > budget:
+        lo = hi = max(1, min(line, total))
+        used = cost(lo)
+
+    # Expand symmetrically outward line by line while within the token budget.
+    while lo > 1 or hi < total:
+        grew = False
+        if hi < total:
+            c = cost(hi + 1)
+            if used + c <= budget:
+                hi += 1
+                used += c
+                grew = True
+        if lo > 1:
+            c = cost(lo - 1)
+            if used + c <= budget:
+                lo -= 1
+                used += c
+                grew = True
+        if not grew:
+            break
+    return lo, hi
 
 
 def _indent(line: str) -> int:
@@ -140,7 +218,8 @@ class CodeEnvironment:
 
     def __init__(self, workspace: str | Path, goal: str, smith: Smith | None = None,
                  verify_cmd: list[str] | None = None, blast: Blast | None = None, memory_text: str = "",
-                 seed_paths: list[str] | None = None, verify_timeout: float = 180.0):
+                 seed_paths: list[str] | None = None, verify_timeout: float = 180.0,
+                 open_tokens: int = DEFAULT_OPEN_TOKENS):
         self.root = Path(workspace).resolve()
         self.goal = goal
         self.smith = smith
@@ -148,9 +227,12 @@ class CodeEnvironment:
         self.blast = blast
         self.memory_text = memory_text
         self.verify_timeout = verify_timeout
+        self.open_tokens = open_tokens
         self._index: list[_Sym] | None = None
         self._files: dict[str, int] = {}
         self._originals: dict[str, str] = {}
+        self._opened: list[tuple[str, int, int, str]] = []
+        self.baseline_test_count: int | None = None
         self.focus = ""
         self.elements: list[Element] = []
         self.note = ""
@@ -172,7 +254,7 @@ class CodeEnvironment:
                 full = Path(dirpath) / fn
                 rel = full.relative_to(self.root).as_posix()
                 try:
-                    if full.stat().st_size > MAX_BYTES:
+                    if restricted_path(full) or full.stat().st_size > MAX_BYTES:
                         continue
                     text = full.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError):
@@ -222,17 +304,11 @@ class CodeEnvironment:
         if not self.verify_cmd:
             return []
         code, out = self.verify()
+        self.baseline_test_count = parse_test_count(out)
         if code == 0:
             return []
         self.briefing = out[-BRIEFING_CHARS:]
-        sites: list[tuple[str, int]] = []
-        for path, line in reversed(_TRACE.findall(out)):
-            full = Path(path) if Path(path).is_absolute() else self.root / path
-            full = full.resolve()
-            if self.root in full.parents and full.is_file():
-                site = (full.relative_to(self.root).as_posix(), int(line))
-                if site not in sites:
-                    sites.append(site)
+        sites = extract_traceback_sites(out, self.root)
         return sorted(sites, key=lambda s: self._protected(s[0]))[:MAX_SITES]
 
     def _site_element(self, path: str, line: int) -> Element:
@@ -241,8 +317,11 @@ class CodeEnvironment:
         lo, hi = (best.line, best.end_line) if best else (line, line)
         if hi - lo > MAX_SITE_SPAN:
             lo, hi = max(lo, line - MAX_SITE_SPAN // 2), min(hi, line + MAX_SITE_SPAN // 2)
-        source = (self.root / path).read_text(encoding="utf-8", errors="replace").split("\n")[line - 1].strip()
-        return Element("symbol", f"{path}:{line}  in the failure: {clip(source, 90)}", {"path": path, "line": lo, "end": hi})
+        file_lines = (self.root / path).read_text(encoding="utf-8", errors="replace").split("\n")
+        safe_line = max(1, min(line, len(file_lines)))
+        source = file_lines[safe_line - 1].strip() if file_lines else ""
+        return Element("symbol", f"{path}:{safe_line}  in the failure: {clip(source, 90)}",
+                       {"path": path, "line": lo, "end": hi})
 
     def _seed(self, seed_paths: list[str], sites: list[tuple[str, int]] | None = None) -> None:
         els: list[Element] = [self._site_element(path, line) for path, line in sites or []]
@@ -290,23 +369,52 @@ class CodeEnvironment:
         if full is None or not full.is_file():
             return ActionResult(False, f"OPEN: {path} no longer exists")
         lines = full.read_text(encoding="utf-8", errors="replace").split("\n")
-        lo = max(1, line - 3)
-        hi = min(len(lines), max(end, line) + 3, lo + 70)
+        lo, hi = _window_for_tokens(lines, line, end, self.open_tokens)
         src = "\n".join(f"{n:>5} {lines[n - 1]}" for n in range(lo, hi + 1))
+        self._record_opened(path, lo, hi, src)
         self.focus = path
         outline = [s for s in self._build_index() if s.path == path and s.kind != "file"][:MAX_TABLE - 1]
         keep = Element("file", f"{path}  ({len(lines)} lines)", {"path": path, "line": 1, "end": len(lines)})
         self.elements = [keep] + [self._element(s) for s in outline]
         return ActionResult(True, f"OPEN {path}:{lo}-{hi}\n{src}")
 
+    def _record_opened(self, path: str, lo: int, hi: int, src: str) -> None:
+        self._opened = [item for item in self._opened if item[0] != path]
+        self._opened.append((path, lo, hi, src))
+        if len(self._opened) > MAX_OPENED_FILES:
+            self._opened = self._opened[-MAX_OPENED_FILES:]
+
+    def opened_context(self, exclude_path: str | None = None, budget_tokens: int | None = None) -> str:
+        """Recently OPENed file spans, bounded by token budget (newest first)."""
+        budget = budget_tokens or self.open_tokens
+        blocks: list[str] = []
+        used = 0
+        for path, lo, hi, src in reversed(self._opened):
+            if exclude_path and path == exclude_path:
+                continue
+            block = f"--- {path}:{lo}-{hi} ---\n{src}"
+            cost = estimate_tokens(block)
+            if blocks and used + cost > budget:
+                break
+            if cost > budget:
+                block = block[: max(200, budget * 4)]
+                cost = estimate_tokens(block)
+            blocks.append(block)
+            used += cost
+        blocks.reverse()
+        return "\n\n".join(blocks)
+
     def _refuse_edit(self, why: str) -> ActionResult:
         self._last_failure = why
         return ActionResult(False, why)
 
-    def _smith_context(self) -> str:
+    def _smith_context(self, target_path: str | None = None) -> str:
         parts = [self.memory_text] if self.memory_text else []
         if self.briefing:
             parts.append(f"VERIFIER OUTPUT:\n{self.briefing}")
+        opened = self.opened_context(exclude_path=target_path)
+        if opened:
+            parts.append(f"OPENED FILES:\n{opened}")
         if self._last_failure:
             parts.append(f"YOUR LAST ATTEMPT FAILED: {self._last_failure}")
         return "\n".join(parts)
@@ -328,7 +436,7 @@ class CodeEnvironment:
         if hi - lo > 160:
             hi = lo + 160
         region = "\n".join(lines[lo - 1:hi])
-        reply = self.smith(self.goal, path, region, self._smith_context())
+        reply = self.smith(self.goal, path, region, self._smith_context(target_path=path))
         blocks = _BLOCK.findall(reply or "") or recover_blocks(reply, region)
         if not blocks:
             return self._refuse_edit("EDIT: model returned no SEARCH/REPLACE block")
@@ -356,10 +464,14 @@ class CodeEnvironment:
             return ActionResult(True, note)
         code, out = self.verify()
         if code == 0:
-            self.briefing = ""
-            return ActionResult(True, f"{note}\nRUN exit=0: the verifier passes", terminal=True, success_claimed=True)
+            reg = test_count_regressed(parse_test_count(out), self.baseline_test_count)
+            if reg is None:
+                self.briefing = ""
+                return ActionResult(True, f"{note}\nRUN exit=0: the verifier passes", terminal=True, success_claimed=True)
+            self.briefing = f"VERIFIER REJECTED ({reg}):\n{out[-BRIEFING_CHARS:]}"
+            return ActionResult(True, f"{note}\nRUN exit=0 REJECTED: {reg}", surprise=True)
         self.briefing = out[-BRIEFING_CHARS:]
-        return ActionResult(True, f"{note}\nRUN exit={code}: the verifier still fails")
+        return ActionResult(True, f"{note}\nRUN exit={code}: the verifier still fails", surprise=True)
 
     def _op_blast(self, d: Decision) -> ActionResult:
         path = self.elements[d.target].ref["path"]
@@ -389,6 +501,10 @@ class CodeEnvironment:
             return 0, "(no verifier)"
         try:
             env = {k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)}  # keys stay out of verifiers
+            why = command_denial(self.verify_cmd, self.root)
+            if why:
+                self.last_verify = (126, why)
+                return self.last_verify
             p = subprocess.run(self.verify_cmd, cwd=self.root, capture_output=True, text=True,
                                timeout=self.verify_timeout, env={**env, "PYTHONDONTWRITEBYTECODE": "1"})
             self.last_verify = (p.returncode, (p.stdout + p.stderr)[-4000:])
@@ -399,6 +515,8 @@ class CodeEnvironment:
         return self.last_verify
 
     def _safe(self, rel: str) -> Path | None:
+        if restricted_path(self.root / rel):
+            return None
         full = (self.root / rel).resolve()
         return full if full == self.root or self.root in full.parents else None
 

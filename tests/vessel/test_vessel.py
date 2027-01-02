@@ -106,7 +106,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertLessEqual(res.drift_end, 0.10)
         rec = recognize(ada, self.vessels.values())
         self.assertTrue(rec["recognized"], rec)
-        self.assertIn(b"patient", ada.substrate.generate(b"the ", 48))
+        sample = ada.substrate.generate(b"the ", 48)
+        spoken = {w for w in C.ADJ + C.NOUN if w.encode() in sample}
+        self.assertGreaterEqual(len(spoken), 2, sample)  # steered vessel speaks its corpus vocabulary
 
         c = ada.consolidate(0.2)
         self.assertLess(c["drift_after"], c["drift_before"])

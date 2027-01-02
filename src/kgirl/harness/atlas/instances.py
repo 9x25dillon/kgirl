@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..util import harness_home, sha1
+from ...access_rules import restricted_path
+from .secrets import secret_reason
 from .store import Atlas
 
 BLOCKED = ("numbskull",)
@@ -46,6 +48,8 @@ def register_qincrs(atlas: Atlas, paths: list[str | Path], stage_dir: Path | Non
         full = str(p.resolve()) if p.exists() else str(p)
         if any(b in full.lower() for b in BLOCKED):
             raise ValueError(f"refusing path inside a protected repo: {full}")
+        if restricted_path(p) or secret_reason(str(p), "") or secret_reason(full, ""):
+            raise ValueError("protected instance path")
         if not p.is_file() or p.is_symlink():
             raise FileNotFoundError(f"not a regular file: {full}")
         if not is_qincrs_name(p.name):

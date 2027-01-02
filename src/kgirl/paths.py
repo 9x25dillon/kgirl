@@ -5,7 +5,6 @@
         <kgirl>/numbskull                    (clones or symlinks in the repo root; .gitignore lists them)
         <kgirl>/../numbskull                 (siblings of the kgirl checkout)
         ~/numbskull
-        /home/kill/numbskull                 (the original author's machine; kept so it keeps working there)
     If none exists, the <kgirl>/../<name> path is returned, so `.exists()` checks stay meaningful.
 
     ensure_on_path("numbskull") also makes the repo importable: it appends the repo root (and, for
@@ -22,14 +21,14 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[2]          # <kgirl>/src/kgirl/paths.py → <kgirl>
-LEGACY_HOME = Path("/home/kill")
+QWEN4_ROOT = Path(os.environ.get("KGIRL_QWEN4_ROOT") or "~/Qwen4").expanduser()
 
 # Subdirectories that hold importable modules, per repository (relative to the repo root).
 IMPORT_DIRS: dict[str, tuple[str, ...]] = {
     "numbskull": (".", "packages/wavecaster/src", "packages/emergentnet/src"),
     "NuRea_sim": (".", "entropy engine"),
     "Eopiez": (".", "refactored"),
-    "kgirl": (".", "scripts/workflows"),
+    "kgirl": (".", "legacy/root", "legacy/scripts/workflows"),   # root scripts and workflows moved to legacy/ 2026-12-04
 }
 ALIASES = {"nurea_sim": "NuRea_sim", "eopiez": "Eopiez", "limp": "LiMp"}
 
@@ -46,7 +45,7 @@ def candidates(name: str) -> list[Path]:
         out.append(Path(env).expanduser())
     if name == "kgirl":
         out.append(REPO_ROOT)
-    out += [REPO_ROOT / name, REPO_ROOT.parent / name, Path.home() / name, LEGACY_HOME / name]
+    out += [REPO_ROOT / name, REPO_ROOT.parent / name, Path.home() / name]
     lower = name.lower()                                  # GitHub names are case-insensitive; clones may differ
     if lower != name:
         out += [REPO_ROOT / lower, REPO_ROOT.parent / lower, Path.home() / lower]

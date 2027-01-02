@@ -20,10 +20,16 @@ this module from callers (a model via MCP `jev_swarm_task`), and SKILL.md is
 read back as instructions. So only `active` trajectories are forged, every
 caller-supplied string is collapsed to one capped line before it is grouped,
 stored or rendered, and forged skills enter Soup `staged`: a person promotes them.
+
+Idempotence: `forge` may run any number of times (every `evolve` pass runs it). A skill is identified by its
+group key, the (scope, routine shape) its trajectories share. When a skill with that key is already in Soup (in
+any status: one a person retired stays retired) its support and utility are refreshed in place and no second
+fragment is made; the support is *set* to what the trajectories now show, never added to.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import Counter, defaultdict
@@ -52,6 +58,8 @@ class Skill:
     verify: list[str] | None
     sources: list[int] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
+    group: str = ""            # identity of the routine: hash of (scope, shape)
+    fragment: int | None = None  # the Soup fragment holding this skill, once stored
 
     def shape(self) -> str:
         return " → ".join(f"{s['op']}({s['key']})" if s.get("key") else s["op"] for s in self.steps)
@@ -120,6 +128,29 @@ def _name(goals: list[str], files: list[str]) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", name.lower())
 
 
+def group_key(scope: str, shape: tuple) -> str:
+    return hashlib.sha1(json.dumps([scope, shape], ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def _stored_skills(soup: Soup) -> tuple[dict[str, tuple[int, str]], dict[tuple[str, str], int]]:
+    """The skills already in Soup: {group key: (fragment id, status)}, and {(scope, name): id} for ones stored
+    before group keys existed."""
+    by_group: dict[str, tuple[int, str]] = {}
+    by_name: dict[tuple[str, str], int] = {}
+    for f in soup.all(kind="skill"):
+        if f.source != "forge":
+            continue
+        try:
+            rec = json.loads(f.data or "{}")
+        except ValueError:
+            continue
+        if rec.get("group"):
+            by_group.setdefault(rec["group"], (f.id, f.status))
+        elif rec.get("name"):
+            by_name.setdefault((f.scope, rec["name"]), f.id)
+    return by_group, by_name
+
+
 def forge(soup: Soup, min_support: int = MIN_SUPPORT, min_utility: float = MIN_UTILITY, store: bool = True) -> list[Skill]:
     groups: dict[tuple, list] = defaultdict(list)
     for f in soup.all(status="active", kind="trajectory"):     # staged/retired runs carry no forging weight
@@ -134,7 +165,8 @@ def forge(soup: Soup, min_support: int = MIN_SUPPORT, min_utility: float = MIN_U
             continue
         groups[(inline(f.scope, PATH_CAP), _shape_key(steps))].append((f, rec))
     skills: list[Skill] = []
-    for (scope, _), members in groups.items():
+    by_group, by_name = _stored_skills(soup) if store else ({}, {})
+    for (scope, shape), members in groups.items():
         support = sum(f.support for f, _ in members)
         utility = sum(f.utility * f.support for f, _ in members) / max(1, support)
         if support < min_support or utility < min_utility:
@@ -145,15 +177,24 @@ def forge(soup: Soup, min_support: int = MIN_SUPPORT, min_utility: float = MIN_U
                        if isinstance(rec.get("verify"), list) and rec["verify"]), None)
         steps = _clean_steps(members[0][1]["steps"])
         sk = Skill(_name(goals, files), scope, "", steps, goals, support, utility, verify,
-                   [f.id for f, _ in members], files)
+                   [f.id for f, _ in members], files, group_key(scope, shape))
         sk.description = (f"Verified routine for tasks like '{goals[0]}' in {scope}: "
                           f"{' → '.join(s['op'] for s in steps)}"
                           + (f" on {', '.join(files)}" if files else "") + ".")
         skills.append(sk)
         if store:
-            soup.add(f"skill {sk.name}: {sk.description}", kind="skill", tags=",".join(files), source="forge",
-                     scope=scope, status="staged", data=json.dumps({"name": sk.name, "steps": steps, "goals": goals,
-                                                   "verify": verify, "sources": sk.sources}))
+            record = json.dumps({"name": sk.name, "steps": steps, "goals": goals, "verify": verify,
+                                 "sources": sk.sources, "group": sk.group, "support": support,
+                                 "utility": round(utility, 4)})
+            known = by_group.get(sk.group, (by_name.get((scope, sk.name)), None))[0]
+            if known is not None:               # forged before: refresh its evidence, make no second skill
+                soup.update_data(known, record, support=support, detail=f"forge refresh support={support}")
+                sk.fragment = known
+            else:
+                sk.fragment = soup.add(f"skill {sk.name}: {sk.description}", kind="skill", tags=",".join(files),
+                                       source="forge", scope=scope, status="staged", data=record)
+                soup.update_data(sk.fragment, record, support=support, detail="forge: support from trajectories")
+                by_group[sk.group] = (sk.fragment, "staged")
     return sorted(skills, key=lambda s: (-s.support, s.name))
 
 

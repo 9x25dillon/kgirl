@@ -1,0 +1,122 @@
+[
+[
+"my unit tests are red",
+"code"
+],
+[
+"make the parser handle empty input",
+"code"
+],
+[
+"rename this variable everywhere",
+"code"
+],
+[
+"which module parses the config",
+"find"
+],
+[
+"what does the router class do",
+"find"
+],
+[
+"draft a cover letter",
+"write"
+],
+[
+"write me a short story about a fox",
+"write"
+],
+[
+"average of column b in this csv",
+"data"
+],
+[
+"plot my sales by month",
+"data"
+],
+[
+"open the browser version",
+"web"
+],
+[
+"I've never used this before",
+"terminal"
+],
+[
+"nothing works any more",
+"health"
+],
+[
+"is ollama installed properly",
+"health"
+],
+[
+"stop the nightly job",
+"controls"
+],
+[
+"switch to a smaller model",
+"controls"
+],
+[
+"find the chat from last week",
+"past"
+],
+[
+"another agent died halfway through its changes",
+"rescue"
+],
+[
+"never let anything force push",
+"rules"
+],
+[
+"did last night's training help",
+"learning"
+],
+[
+"show the audit log",
+"truth"
+],
+[
+"how much energy does it have left",
+"vitals"
+],
+[
+"check the scaling equations",
+"maths"
+],
+[
+"curvature experiment",
+"memory-lab"
+],
+[
+"detect tumour cells",
+"assay"
+],
+[
+"search for the best assay settings",
+"design-search"
+],
+[
+"simulate creatures",
+"life"
+],
+[
+"fuel enrichment",
+"reactor"
+],
+[
+"give kgirl some exercises",
+"drills"
+],
+[
+"has its personality changed",
+"identity"
+],
+[
+"I have a problem and need advice",
+"chat"
+]
+]

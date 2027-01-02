@@ -11,10 +11,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings
-from dotenv import load_dotenv
 
 # ----- CTH import path wiring -----
-load_dotenv(override=True)
+# Configuration is supplied by the process; never read dotenv files.
 CTH_PATH = os.getenv("CTH_PATH")
 if CTH_PATH and CTH_PATH not in sys.path:
     sys.path.append(CTH_PATH)
@@ -226,18 +225,14 @@ class PhaseCoherence:
                 pass
         return spectral_weights(embeddings)
 
-    def scalar(self, embeddings: np.ndarray) -> float:
-        if self.use_cth and hasattr(self.tc, "calculate_modular_invariance"):
-            try:
-                w = np.asarray(self.tc.calculate_modular_invariance(embeddings), dtype=np.float64)
-                w = w / (w.sum() + 1e-12)
-                n = len(w)
-                return float((w.max() - 1.0 / n) / (1.0 - 1.0 / n + 1e-12))
-            except Exception:
-                pass
-        # Fallback: the old max-weight formula scored unanimous answers (uniform weights) as 0;
-        # the spectral share scores agreement directly.
-        return spectral_coherence(embeddings)
+    def scalar(self, embeddings: np.ndarray, *, sign_aware: bool = False) -> float:
+        """Repaired EFL v2.0 coherence score (retires the inverted v1.0 eq. 4.10 max-weight bug).
+
+        Defaults to sign-blind spectral share for backward compatibility with existing /ask callers;
+        pass sign_aware=True for the Kuramoto order parameter PC_res(E).
+        """
+        from .efl.coherence import kuramoto_coherence, spectral_coherence as efl_spectral
+        return kuramoto_coherence(embeddings) if sign_aware else efl_spectral(embeddings)
 
 
 class CardyEnergy:
