@@ -389,6 +389,15 @@ class Ways:
         }
 
     # ---- what it can answer without thinking ----
+    def ordered(self, text):
+        """Is this already an exact order, for a named file or a coding agent?"""
+        from agents import _DICTATE, _OPEN_ALL, _OPEN_AND, _OPEN_ONE, _TELL
+        from hands import _as_path, _DELETE, _LIST, _MKDIR, _READ
+
+        t = " ".join(text.split())
+        return any(r.match(t) for r in (_DICTATE, _OPEN_ALL, _OPEN_AND, _OPEN_ONE, _TELL)) or any(
+            (m := r.match(t)) and _as_path(m[1]) for r in (_DELETE, _LIST, _MKDIR, _READ))
+
     def direct(self, text, kind):
         """An answer it knows for certain, or None if it needs its mind."""
         t = text.strip()
@@ -538,7 +547,9 @@ class Ways:
                     else "We've only just met.",
                     "You could also try: " + ", ".join(new) + "." if new else "",
                     "Or teach me one: “when I say tidy, fix the spelling and keep my tone”.",
-                    "I can rewrite how I look and move, if you say yes. Name a file, a program, a command, or a coding agent and I do it. Say “tell Claude to fix the parser”. Say “kgirl, help me…” and I'll find the kgirl tools that fit, then “open number 1”. When Voicebox is running, I say the answer out loud. I won't open secrets, run sudo, wipe a disk, or post or message anyone.",
+                    "Say “open Bitwig”, “find the newest PDF in my downloads”, “which containers are running” or “turn it down”, and I do it. I ask before I change, run or remove something you said aloud.",
+                    "Point and say “click”, “copy”, “paste”, “scroll down” or “press enter”. Say “start dictating” and I type what you say anywhere, until “stop dictating”. Select words and say “capture this” to keep them in enshitification. Say “open my email”, “type” and your reply, then “send it”.",
+                    "I can rewrite how I look and move, if you say yes. Say “tell Claude to fix the parser”. Say “kgirl, help me…” and I'll find the kgirl tools that fit, then “open number 1”. When Voicebox is running, I say the answer out loud. I won't open secrets, run sudo or wipe a disk.",
                 ],
             )
         )

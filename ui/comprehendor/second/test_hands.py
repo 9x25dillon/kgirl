@@ -84,7 +84,7 @@ class HandTests(unittest.TestCase):
             "spoken",
         )
 
-    def test_secrets_sudo_wipe_and_posting_stay_refused(self):
+    def test_secrets_sudo_wipe_stay_refused_and_posting_is_not_done_here(self):
         env = self.root / ".env"
         self.assertEqual(self.act(f"write {env} saying no"), "That file stays closed.")
         self.assertFalse(env.exists())
@@ -103,10 +103,7 @@ class HandTests(unittest.TestCase):
             self.act("run bash -c 'echo hi'", runner=lambda a, c: calls.append(a) or (0, "")),
             "I won't run that.",
         )
-        self.assertEqual(
-            self.act("tweet hello world"),
-            "I won't post or message anyone from here.",
-        )
+        self.assertIsNone(self.act("tweet hello world"))  # screen.py presses send, and only after a yes
         before = Path("/etc/hostname").read_text()
         self.assertEqual(
             self.act("write /etc/hostname saying taken"), "That file stays closed."

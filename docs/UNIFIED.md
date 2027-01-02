@@ -1,5 +1,41 @@
 # kgirl-unified
 
+## Start everything
+
+`kgirl-unified up` starts the local models, the voice, the coding service, the Studio and the desktop companion.
+`kgirl-unified down` stops what it started. Parts that were already running are left alone and named.
+`kgirl-unified models` shows the models, graphics memory and the last training run. `kgirl-unified models use NAME`
+switches the model that answers the companion, and `models use large` goes back.
+
+With `kgirl-qwen4.service` installed, the 35B model answers and fills an 8 GB graphics card. It pauses at 02:25 for
+nightly training and returns afterwards. Set `KGIRL_LARGE=0` to leave it off. `KGIRL_VOICE_THINK=0` makes its answers
+quicker by skipping its thinking step.
+
+The companion asks before it changes files or runs a command you said aloud. Commands that only look, such as
+`docker ps`, run without a question.
+
+## The coding expert
+
+`up` also starts a small coding model (Qwen2.5-Coder 1.5B) on the processor, so it runs beside the large one. At 03:20 each night it
+trains on fresh practice tasks and the edits you accepted, then sits the same 240-question exam as the version in use. The large
+model judges the result. **Nothing that passes is used until you say so.** Every attempt is kept with its scores.
+
+- `kgirl-unified expert status` shows each night's result.
+- `kgirl-unified expert use night-001` (or `newest`, or `base`) swaps the trained part while the model keeps running. Or say
+  “use adapter night 1”.
+- `kgirl-unified expert night --minutes 15` trains now. It pauses the large model while it needs the graphics card.
+
+The practice tasks are the same kind as the exam, so a high score shows it learned that kind of task, not coding in general.
+
+`scripts/dual/ablate_expert.py` switches off each part of a model in turn, measures what that costs, and can write a copy
+without the least needed parts to train again. It needs the training environment; its first lines show how to run it.
+
+## Changes to hooks, instructions and settings
+
+kgirl can draft these and only you can apply them. `kgirl-unified proposals refresh FILE.md` drafts an up-to-date section on the running
+models, `proposals draft FILE what should change` asks the model for an edit, and `proposals apply N` shows the exact diff and waits for you to type
+APPROVED. It refuses to apply from an agent's shell, or if the file changed since. `proposals undo N` puts the old one back.
+
 ## Talk to kgirl
 
 From the app folder, run `python3 scripts/kgirl_unified.py voice`.

@@ -82,6 +82,7 @@ QtObject {
     function retry(kind) { const b = get(front); waiting = true; if (b) { step(); drop(front) } mind.redo(lastKind, kind) }
     function came(tag, kind, text, done) {
         if (done) waiting = false
+        if (kind === "quiet") { tell(text); return }   // about what it's doing, not a piece to keep
         if (tag[0] === "c") { const pid = parseInt(tag.slice(1)); if (kind === "nothing") { tell("I couldn't do that just now. Is Ollama running?"); return }
             if (kind === "answer") { add("talk", text); return }
             if (at(pid) < 0) { add("talk", text); return } step(); bits.setProperty(at(pid), "txt", text); later.restart(); look(pid); return }
@@ -90,6 +91,6 @@ QtObject {
         else bits.setProperty(at(tags[tag]), "txt", text)
         if (kind === "paper" && done) tell("This is a copy. Your file isn't touched.")
         if (done) { lastKind = kind; refresh(); being.settle(kind); look(tags[tag]); if (kind === "self") offer = hand.offering() ? tags[tag] : -1 } }
-    property Connections ears: Connections { target: mind; function onCame(tag, kind, text, done) { table.came(tag, kind, text, done); if (done && being.hearing && text && kind !== "code" && kind !== "paper") mouth.speak(text) } }
+    property Connections ears: Connections { target: mind; function onCame(tag, kind, text, done) { table.came(tag, kind, text, done); if (done && being.hearing && text && kind !== "code" && kind !== "paper" && kind !== "quiet") mouth.speak(text) } }
     property Connections runs: Connections { target: hand; function onRan(tag, json) { table.ran(tag, json) } }
 }

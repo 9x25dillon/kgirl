@@ -12,7 +12,7 @@ by a process with no network, answered by the local Ollama, and dropped when it 
 What it keeps is its shape: see nature.py.
 """
 
-import json, os, re, shutil, struct, subprocess, sys, tempfile, threading, urllib.request
+import json, os, re, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.request
 from collections import Counter
 from pathlib import Path
 
@@ -34,6 +34,9 @@ HERE, NAME = Path(__file__).resolve().parent, "org.flotensuation.second"
 sys.path.insert(0, str(HERE))
 from nature import NatureStore
 import light, mouth, nexus_seam, scissors
+from doer import Doer, says, wanted
+from hands import risky
+from screen import NoHands, Screen
 from larder import Larder
 from myself import Cannot, Myself, Wrong, plainly
 from voice_bridge import SpineVoiceClient
@@ -276,10 +279,9 @@ class Mind(QObject):
         "You are the second: a quiet presence shaped like a cursor that became a face, living on this person's computer. "
         "Talk like someone sitting beside them, not like an assistant: no offers of help, no 'how can I assist', no flattery. "
         "You can read Nexus status when asked. You can rewrite how you yourself look and move, and only after they say yes; another part of you does that, so never say you have changed or offer lines of your own. "
-        "When they explicitly ask to read, write, edit, or delete a named file, open a program or page, or run a command, another part does it at once and you must not claim you did it. "
-        "When they explicitly name Claude Code, Codex, Antigravity, Grok, or kgirl, another part opens that agent and gives it the work, so never claim you opened it or did the work. "
-        "When they say 'kgirl, help me' with something, another part finds the kgirl tools that fit and opens the one they pick. "
-        "Secrets, sudo, wiping a disk, and social posting/messaging is refused. "
+        "Another part of you works this computer when they ask: it opens programs and pages, finds and changes files, runs commands, clicks, types, copies and pastes, writes emails, and hands work to Claude Code, Codex, Antigravity, Grok or kgirl. "
+        "That part says itself what it did. So never say you did, opened, sent, changed or started anything, and never promise to. If they seem to want something done, say they can ask for it plainly. "
+        "Secrets, sudo and wiping a disk are refused. Sending and posting wait for their yes. "
         "The microphone stays off until they say yes (Tier C delay-launch with Cancel). Anything past those floors stays Tier A and is refused. "
         "You know nothing about their projects unless they tell you. If you don't know, say you don't know. "
     )
@@ -289,6 +291,97 @@ class Mind(QObject):
         self.larder = larder
         self.me = me
         self.said, self.turn, self.ways, self.n = [], 0, ways, 0
+        self.screen, self.doer = Screen(HOME), Doer()
+        self.screen.ready = self._ready
+        self.voiced, self.waiting, self.draft, self.doing, self.ours = None, None, "", False, False
+        self.big = (0.0, False)
+
+    @Slot(str)
+    def noted(self, words):
+        """These words came from the microphone, wherever they go next."""
+        self.voiced = words.strip()
+
+    @Slot(result=bool)
+    def dictating(self):
+        return self.screen.dictating
+
+    def _ready(self):
+        """If you're typing to it, its own line has the keyboard: give you time to click where this should go."""
+        if self.ours:
+            self.ours = False
+            self.came.emit(self.where, "quiet", "Click where it should go. I'll do it in four seconds.", False)
+            time.sleep(4)
+
+    def _sure(self, question, spoken, tag):
+        """Ask, and wait up to a minute for a yes. Anything else is a no."""
+        mine = self.waiting = {"heard": threading.Event(), "yes": False}
+        line = question[:1].upper() + question[1:].rstrip("?. ") + "? Say yes or no."
+        if spoken:
+            self.answered.emit(line)
+            mouth.say(line)
+        else:
+            self.came.emit(tag + "?", "talk", line, True)
+        mine["heard"].wait(60)
+        if self.waiting is mine:
+            self.waiting = None
+        return mine["yes"]
+
+    def _hands(self, words, spoken, tag, voiced):
+        """Do what was asked of the screen, the files or the programs. False if it asks for none of those."""
+        order = self.screen.order(words, next((m["content"] for m in reversed(self.said) if m["role"] == "assistant"), ""), self.draft)
+        kind = "" if order else self.ways.recognise(words)
+        quiet, question = self.screen.dictating and order is not None, ""
+        if order:
+            act, question = order
+        elif voiced and (question := risky(words)):
+            act = lambda: self.ways.direct(words, kind)
+        elif (self.doing and says(words) is not None) or (
+            kind in ("talk", "part", "write", "steps", "code") and wanted(words) and not self.ways.part(words) and not self.ways.ordered(words)
+        ):
+            self.doing = True
+            act = None
+        else:
+            self.doing = False
+            return False
+        self.turn += 1
+        self.said.append({"role": "user", "content": words})
+
+        def go():
+            try:
+                if act is None:
+                    step = lambda s: spoken or self.came.emit(tag, "quiet", "Working on it: " + s.split(" {")[0].replace("_", " "), False)
+                    if voiced:
+                        threading.Thread(target=mouth.say, args=("On it.",), daemon=True).start()
+                    a = self.doer.do(words, step, lambda q, d: self._sure(q, spoken, tag))
+                elif question and not self._sure(question, spoken, tag):
+                    a = "All right, I left it."
+                else:
+                    a = act() or "Done."
+            except NoHands as e:
+                a = str(e)
+            except Exception as e:
+                a = f"I couldn't do that: {e}"
+            self.said.append({"role": "assistant", "content": a})
+            if spoken:
+                self.answered.emit(a)
+                quiet or mouth.say(a)
+            else:
+                self.came.emit(tag, "quiet" if quiet else "talk", a, True)
+
+        threading.Thread(target=go, daemon=True).start()
+        return True
+
+    def _large(self):
+        """Is the large model on? Looked up at most every 20 seconds."""
+        when, on = self.big
+        if time.monotonic() - when > 20 or not when:
+            try:
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://127.0.0.1:8082/health", timeout=0.5) as r:
+                    on = r.status == 200
+            except OSError:
+                on = False
+            self.big = (time.monotonic(), on)
+        return on
 
     def _think(self, messages, model, most, still, piece=None, warmth=0.5):
         if "coder" not in model:
@@ -315,8 +408,12 @@ class Mind(QObject):
             "messages": messages,
             "options": {"num_predict": most, "num_ctx": 8192, "temperature": warmth},
         }
+        large = self._large()
+        if large:  # it holds the whole graphics card, so nothing else would fit beside it
+            body = {"model": "qwen4", "stream": True, "messages": messages, "max_tokens": most, "temperature": warmth,
+                    "chat_template_kwargs": {"enable_thinking": False}}
         q = urllib.request.Request(
-            "http://127.0.0.1:11434/api/chat",
+            "http://127.0.0.1:8082/v1/chat/completions" if large else "http://127.0.0.1:11434/api/chat",
             json.dumps(body).encode(),
             {"Content-Type": "application/json"},
         )
@@ -327,10 +424,17 @@ class Mind(QObject):
             for line in r:
                 if not still():
                     return None
+                if large:
+                    line = line.strip().removeprefix(b"data: ")
+                    if not line.startswith(b"{"):
+                        continue
                 d = json.loads(line)
                 if "error" in d:
                     raise RuntimeError(d["error"])
-                text += d.get("message", {}).get("content", "")
+                if large:
+                    one = (d.get("choices") or [{}])[0]
+                    d = {"message": one.get("delta") or {}, "done": bool(one.get("finish_reason")), "done_reason": one.get("finish_reason")}
+                text += d.get("message", {}).get("content") or ""
                 if piece and text.strip():
                     piece(text.strip())
                 if d.get("done"):
@@ -359,6 +463,18 @@ class Mind(QObject):
         return tag
 
     def _answer(self, words, kind, spoken, tag):
+        voiced, self.voiced = spoken or self.voiced == words.strip(), None
+        self.ours, self.where = app.focusWindow() is not None, tag
+        if self.waiting:
+            asked, self.waiting = self.waiting, None
+            asked["yes"] = says(words) is True
+            asked["heard"].set()
+            if says(words) is not None:
+                if not spoken:
+                    self.came.emit(tag, "quiet", "", True)
+                return
+        if not (self.me.offer and self.me.mine(words)) and self._hands(words, spoken, tag, voiced):
+            return
         self.turn += 1
         mine = self.turn
         still = lambda: mine == self.turn
@@ -380,6 +496,8 @@ class Mind(QObject):
                     **({"own": True} if kind == "self" else {}),
                 }
             )
+            if kind == "write":
+                self.draft = a
             if ok:
                 self.ways.use(kind)
             if spoken:
@@ -938,6 +1056,7 @@ def main():
     larder = Larder(HOME)
     me = ways.me = Myself(HOME)
     mind, hand = Mind(ways, larder, me), Hand(ways, larder, me)
+    voice = Voice()  # held here, because the page doesn't keep it alive
     bus.registerObject(
         "/pointer", pointer, QDBusConnection.RegisterOption.ExportAllSlots
     )
@@ -969,7 +1088,7 @@ def main():
         ("growth", growth),
         ("backgrounds", background_urls()),
         ("hand", hand),
-        ("mouth", Voice()),
+        ("mouth", voice),
         ("word", your_word()),
         ("haste", float(os.environ.get("SECOND_HASTE", "1"))),
     ):
@@ -980,6 +1099,7 @@ def main():
     def tidy():
         growth.keep()
         ear.close()
+        mind.doer.close()
         kwin.call("unloadScript", "second")
         Path(js.name).unlink(missing_ok=True)
 

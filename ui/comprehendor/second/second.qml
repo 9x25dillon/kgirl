@@ -194,7 +194,8 @@ QtObject {
         onTriggered: { being.minutes += .25/60; if (being.mood === "listening" || being.hearing) being.voice += ear.level*.25/60*4; being.share(); being.growNewest()
             if (++n % 40 === 0) growth.keep() } }
     function heard(w) {
-        busy = false
+        busy = false; mind.noted(w)
+        if (w && mind.dictating()) { if (mood === "typing") { if (hearing) mind.say(w, "talk") } else { yours = w; mind.hear(w) } return }
         if (mood === "typing") { if (!hearing) return; if (!w) { table.tell("I heard you, but not the words. Say it again?"); return }
             if (/^(please )?(go away|goodbye|bye|bye bye|you can go)( now| please)?$/.test(w.toLowerCase().replace(/[^a-z' ]/g, "").trim())) { leaveNow(); return }
             table.send(w); return }
@@ -202,7 +203,7 @@ QtObject {
         if (!w) { under = "I heard you, but not the words. Say it again?"; return }
         yours = w; const q = w.toLowerCase().replace(/[^a-z' ]/g, "").trim()
         if (/^(please )?(go away|leave|goodbye|bye|bye bye|you can go|go)( now| please)?$/.test(q)) { leaveNow(); return }
-        if (/^copy (that|it|this)$/.test(q)) { under = mind.copy() ? "Copied. Paste it anywhere." : "There's nothing to copy yet."; return }
+        if (/^copy (your (answer|words)|what you (just )?said)$/.test(q)) { under = mind.copy() ? "Copied. Paste it anywhere." : "There's nothing to copy yet."; return }
         if (JSON.parse(hand.look(w)).kind === "code") { openDesk(true); if (mood === "typing") { table.send(w); return } }
         busy = true; growth.talked(); mind.hear(w) }
     function yes() {

@@ -32,6 +32,12 @@ SHARD_1 = "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
 SHARD_2 = "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"
 MTP_DRAFT = QWEN4_ROOT / "models/qwen4-gguf/MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf"
 JUDGE_ALIAS = "qwen4-judge"
+JUDGE_SYSTEM_EXPERT = (
+    "You judge whether a newly trained adapter should be offered for use in a local coding model. The evidence is JSON from a "
+    "paired exam on held-out questions: success before and after, the p value, the checks, and the change per question family. "
+    "Start your answer with exactly ACCEPT or REJECT, then give one short sentence. ACCEPT only if it is clearly better overall, "
+    "no family got worse, and nothing in the evidence looks inconsistent."
+)
 
 
 def judge_command(cfg: DualConfig, *, profile: str = "gpu", port: int | None = None) -> list[str]:
