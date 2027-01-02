@@ -53,8 +53,15 @@ def _status() -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import sys
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["expert"]:
+        from . import expert
+        cfg = DualConfig.load()
+        return expert.main(cfg, DualLedger(cfg.ledger_path), argv[1:])
     ap = argparse.ArgumentParser(prog="kgirl-dual")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("expert", help="The 1.5B coding expert: nightly training, exam, and live adapter swapping")
     sub.add_parser("status", help="Config, ledger head, Mind A state, mesh/council, VRAM budget, service ports")
     p_evolve = sub.add_parser("evolve", help="Run one Mind A evolution cycle (SFT -> distill -> morph -> quantize -> promote)")
     p_evolve.add_argument(
